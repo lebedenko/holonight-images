@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # SPDX-License-Identifier: GPL-3.0-or-later
 set -euo pipefail
+python3 scripts/test-quality.py
 # Container runtimes are acceptance artifacts only; namespace/cgroup operations
 # are independently exercised by the explicit host runtime suite.
 cmake --preset dev -DHOLONIGHT_IMAGES_ISOLATED=ON
