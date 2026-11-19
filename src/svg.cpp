@@ -118,13 +118,13 @@ SvgInspection validate(const QByteArray& bytes, const std::atomic_bool& cancelle
       result.outcome = Outcome::Cancelled;
       return result;
     }
-    if (xml.isDTD()) {
-      // No external subsets or entity declarations; ordinary SVG doctypes are OK.
-      if (!xml.entityDeclarations().isEmpty() || !xml.dtdSystemId().isEmpty() || !xml.dtdPublicId().isEmpty() ||
-          xml.text().contains(QLatin1String("<!ENTITY"))) {
-        reject(result, SvgResourceReason::EntityDeclaration);
-      }
+    if (xml.isDTD() && (!xml.entityDeclarations().isEmpty() || !xml.dtdSystemId().isEmpty() ||
+                        !xml.dtdPublicId().isEmpty() || xml.text().contains(QLatin1String("<!ENTITY"))))
+    // No external subsets or entity declarations; ordinary SVG doctypes are OK.
+    {
+      reject(result, SvgResourceReason::EntityDeclaration);
     }
+
     if (xml.isProcessingInstruction() && xml.processingInstructionTarget() == QLatin1String("xml-stylesheet")) {
       reject(result, SvgResourceReason::Stylesheet);
     }

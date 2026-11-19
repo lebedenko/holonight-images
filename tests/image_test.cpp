@@ -9,13 +9,15 @@
 #include <holonight_images/image.h>
 using namespace HolonightImages;
 namespace {
-constexpr Limits limits{.inputBytes = 256 * 1024 * 1024,
-                        .sourcePixels = 32000000,
-                        .sourceExtent = 32768,
-                        .decodedBytes = 128 * 1024 * 1024,
-                        .metadataBytes = 1024 * 1024,
-                        .tiffMetadataBytes = 64 * 1024 * 1024,
-                        .metadataRecords = 4096};
+constexpr Limits limits{
+    .inputBytes = 256 * 1024 * 1024,
+    .sourcePixels = 32000000,
+    .sourceExtent = 32768,
+    .decodedBytes = 128 * 1024 * 1024,
+    .metadataBytes = 1024 * 1024,
+    .tiffMetadataBytes = 64 * 1024 * 1024,
+    .metadataRecords = 4096,
+};
 const std::atomic_bool running{false};
 QByteArray fixture(const char* name) {
   QFile file(QStringLiteral(FIXTURE_DIR) + '/' + name);
@@ -218,8 +220,11 @@ TEST(Images, MetadataContainerReadsPropagateFailuresAndCancellation) {
   const auto payload = sonyPayload();
   const auto raw = payload.sliced(6);
   // Extend TIFF beyond a scan block to exercise later provider-controlled reads.
-  const QList<QByteArray> containers{png(pngChunk("eXIf", raw)), webp(webpChunk("EXIF", raw)),
-                                     raw + QByteArray(2 * 1024 * 1024, '\0')};
+  const QList<QByteArray> containers{
+      png(pngChunk("eXIf", raw)),
+      webp(webpChunk("EXIF", raw)),
+      raw + QByteArray(2 * 1024 * 1024, '\0'),
+  };
   for (auto bytes : containers) {
     ControlledBuffer baseline(&bytes);
     ASSERT_EQ(readMetadata(baseline, limits, running).facts, parseExif(payload));
@@ -342,10 +347,12 @@ TEST(Images, MetadataBlockAndTiffScanLimitsAcceptExactBoundaries) {
   const auto payload = sonyPayload();
   const auto raw = payload.sliced(6);
   const auto expected = parseExif(payload);
-  const QList<QPair<QByteArray, qint64>> containers{{jpegWithApp1(payload), payload.size()},
-                                                    {png(pngChunk("eXIf", raw)), raw.size()},
-                                                    {webp(webpChunk("EXIF", raw)), raw.size()},
-                                                    {webp(webpChunk("EXIF", payload)), payload.size()}};
+  const QList<QPair<QByteArray, qint64>> containers{
+      {jpegWithApp1(payload), payload.size()},
+      {png(pngChunk("eXIf", raw)), raw.size()},
+      {webp(webpChunk("EXIF", raw)), raw.size()},
+      {webp(webpChunk("EXIF", payload)), payload.size()},
+  };
   for (const auto& [bytes, size] : containers) {
     auto policy = limits;
     policy.metadataBytes = size;
@@ -371,7 +378,8 @@ TEST(Images, MetadataRecordBudgetsStopBeforeTheNextRecord) {
   const QList<QByteArray> containers{
       QByteArray("\xff\xd8", 2) + jpegSegment(0xfe, "skip") + jpegSegment(0xfe, "skip") + jpegSegment(0xe1, payload),
       png(pngChunk("tEXt", "skip") + pngChunk("tEXt", "skip") + pngChunk("eXIf", raw)),
-      webp(webpChunk("JUNK", "odd") + webpChunk("JUNK", "odd") + webpChunk("EXIF", raw))};
+      webp(webpChunk("JUNK", "odd") + webpChunk("JUNK", "odd") + webpChunk("EXIF", raw)),
+  };
   for (auto bytes : containers) {
     auto policy = limits;
     policy.metadataRecords = 3;
@@ -397,9 +405,11 @@ TEST(Images, TruncatedMetadataSegmentsAndChunksAreBestEffort) {
   using namespace ExifFixture;
   const auto payload = sonyPayload();
   const auto raw = payload.sliced(6);
-  const QList<QPair<QByteArray, qsizetype>> containers{{QByteArray("\xff\xd8", 2) + jpegSegment(0xe1, payload), 0},
-                                                       {png(pngChunk("eXIf", raw)), 4},
-                                                       {webp(webpChunk("EXIF", raw)), raw.size() & 1}};
+  const QList<QPair<QByteArray, qsizetype>> containers{
+      {QByteArray("\xff\xd8", 2) + jpegSegment(0xe1, payload), 0},
+      {png(pngChunk("eXIf", raw)), 4},
+      {webp(webpChunk("EXIF", raw)), raw.size() & 1},
+  };
   for (const auto& [bytes, trailer] : containers) {
     for (qsizetype size = 0; size < bytes.size() - trailer; ++size) {
       SCOPED_TRACE(size);
@@ -409,8 +419,11 @@ TEST(Images, TruncatedMetadataSegmentsAndChunksAreBestEffort) {
     }
   }
   // Invalid JPEG length, a skipped PNG chunk beyond EOF and an incomplete WebP padded chunk.
-  for (const auto& bytes : {QByteArray::fromHex("ffd8ffe10001"), png(QByteArray::fromHex("ffffffff") + "tEXt"),
-                            webp(QByteArray("JUNK") + le32(3) + "ab")}) {
+  for (const auto& bytes : {
+           QByteArray::fromHex("ffd8ffe10001"),
+           png(QByteArray::fromHex("ffffffff") + "tEXt"),
+           webp(QByteArray("JUNK") + le32(3) + "ab"),
+       }) {
     EXPECT_EQ(metadata(bytes).facts, ExifFacts{});
   }
 }
@@ -436,8 +449,12 @@ TEST(Images, MalformedTiffOffsetsAndInvalidExifValuesAreIgnored) {
   const auto invalid =
       QByteArray("Exif\0\0", 6) + tiff({shortValue(0x010f, 42), text(0x0110, "Still valid")},
                                        {rationals(0x829a, {{1, 0}}), text(0x829d, "invalid"), text(0x8827, "invalid")},
-                                       {text(0x0001, "N"), rationals(0x0002, {{91, 1}, {0, 1}, {0, 1}}),
-                                        text(0x0003, "W"), rationals(0x0004, {{30, 1}, {0, 1}, {0, 1}})});
+                                       {
+                                           text(0x0001, "N"),
+                                           rationals(0x0002, {{91, 1}, {0, 1}, {0, 1}}),
+                                           text(0x0003, "W"),
+                                           rationals(0x0004, {{30, 1}, {0, 1}, {0, 1}}),
+                                       });
   const auto facts = parseExif(invalid);
   EXPECT_TRUE(facts.make.isEmpty());
   EXPECT_EQ(facts.model, "Still valid");
@@ -446,10 +463,13 @@ TEST(Images, MalformedTiffOffsetsAndInvalidExifValuesAreIgnored) {
   EXPECT_FALSE(facts.iso);
   EXPECT_FALSE(facts.latitude);
   EXPECT_FALSE(facts.longitude);
-  const auto invalidReference =
-      QByteArray("Exif\0\0", 6) + tiff({}, {},
-                                       {text(0x0001, "X"), rationals(0x0002, {{50, 1}, {0, 1}, {0, 1}}),
-                                        text(0x0003, "W"), rationals(0x0004, {{30, 1}, {0, 1}, {0, 1}})});
+  const auto invalidReference = QByteArray("Exif\0\0", 6) + tiff({}, {},
+                                                                 {
+                                                                     text(0x0001, "X"),
+                                                                     rationals(0x0002, {{50, 1}, {0, 1}, {0, 1}}),
+                                                                     text(0x0003, "W"),
+                                                                     rationals(0x0004, {{30, 1}, {0, 1}, {0, 1}}),
+                                                                 });
   EXPECT_FALSE(parseExif(invalidReference).latitude);
   EXPECT_FALSE(parseExif(invalidReference).longitude);
 }

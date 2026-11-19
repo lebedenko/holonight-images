@@ -88,8 +88,14 @@ TEST(Svg, OutputBudgetAppliesBeforeAllocationWithoutLogicalPixelLimits) {
   EXPECT_EQ(render(document(), {INT_MAX, INT_MAX}, 1024).inspection.outcome, Outcome::ResourceLimit);
 }
 TEST(Svg, MalformedXmlAndCompressedInputAreNotRendered) {
-  for (const auto& bytes : {QByteArray(), QByteArray("<svg>"), QByteArray("<html/>"), document({}, "<rect></path>"),
-                            QByteArray("\x1f\x8b\x08", 3), document({}, "<image href='relative.png'>")}) {
+  for (const auto& bytes : {
+           QByteArray(),
+           QByteArray("<svg>"),
+           QByteArray("<html/>"),
+           document({}, "<rect></path>"),
+           QByteArray("\x1f\x8b\x08", 3),
+           document({}, "<image href='relative.png'>"),
+       }) {
     const auto result = render(bytes);
     EXPECT_EQ(result.inspection.outcome, Outcome::Damaged);
     EXPECT_TRUE(result.image.isNull());
@@ -183,7 +189,8 @@ TEST(Svg, RejectsResourceReferencesBeforeRendering) {
       {"<rect style='fill:url(&quot;external.svg&quot;)'/>", SvgResourceReason::ExternalReference},
       {"<image href='data:image/svg+xml;base64,PHN2Zy8+'/>", SvgResourceReason::InvalidEmbeddedImage},
       {"<image href='data:image/png;base64,PHN2Zy8+'/>", SvgResourceReason::InvalidEmbeddedImage},
-      {"<g xml:base='file:///tmp/'><image href='#local'/></g>", SvgResourceReason::ExternalReference}};
+      {"<g xml:base='file:///tmp/'><image href='#local'/></g>", SvgResourceReason::ExternalReference},
+  };
   for (const auto& [body, reason] : cases) {
     const auto result = render(document("width='24' height='24'", body));
     EXPECT_EQ(result.inspection.outcome, Outcome::Unsupported) << body.constData();
@@ -192,9 +199,11 @@ TEST(Svg, RejectsResourceReferencesBeforeRendering) {
   }
 }
 TEST(Svg, RejectsExternalStylesheetsAndEntityDeclarations) {
-  for (const auto& prefix :
-       {"<!DOCTYPE svg [<!ENTITY image 'file:///tmp/a.png'>]>", "<!DOCTYPE svg SYSTEM 'https://example.com/svg.dtd'>",
-        "<!DOCTYPE svg [<!ENTITY % e 'x'>]>"}) {
+  for (const auto& prefix : {
+           "<!DOCTYPE svg [<!ENTITY image 'file:///tmp/a.png'>]>",
+           "<!DOCTYPE svg SYSTEM 'https://example.com/svg.dtd'>",
+           "<!DOCTYPE svg [<!ENTITY % e 'x'>]>",
+       }) {
     const auto result = inspectSvg(prefix + document(), running);
     EXPECT_EQ(result.outcome, Outcome::Unsupported);
     EXPECT_EQ(result.resourceReason, SvgResourceReason::EntityDeclaration);

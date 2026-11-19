@@ -16,7 +16,7 @@ enum class SvgResourceReason {
   Stylesheet,
   EntityDeclaration,
   UnsupportedCss,
-  InvalidEmbeddedImage
+  InvalidEmbeddedImage,
 };
 enum class SvgAnimation { Disabled, Enabled };
 struct SvgFacts {

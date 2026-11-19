@@ -14,13 +14,15 @@ int main(int argc, char** argv) {
     return 1;
   }
   const std::atomic_bool cancelled{false};
-  const HolonightImages::Limits limits{.inputBytes = 1048576,
-                                       .sourcePixels = 1000,
-                                       .sourceExtent = 100,
-                                       .decodedBytes = 1048576,
-                                       .metadataBytes = 1024,
-                                       .tiffMetadataBytes = 1024,
-                                       .metadataRecords = 100};
+  const HolonightImages::Limits limits{
+      .inputBytes = 1048576,
+      .sourcePixels = 1000,
+      .sourceExtent = 100,
+      .decodedBytes = 1048576,
+      .metadataBytes = 1024,
+      .tiffMetadataBytes = 1024,
+      .metadataRecords = 100,
+  };
   const auto result = HolonightImages::decode(device, {.limits = limits, .bound = {2, 2}}, cancelled);
   if (result.outcome != HolonightImages::Outcome::Success || result.image.size() != QSize(2, 1)) {
     return 1;
