@@ -1,8 +1,10 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "runtime.h"
+
 #include <QCoreApplication>
 #include <QJsonDocument>
 #include <QJsonObject>
+
 #include <iostream>
 int main(int argc, char** argv) {
   QCoreApplication app(argc, argv);
@@ -13,6 +15,5 @@ int main(int argc, char** argv) {
   } catch (...) {
     accepted = false;
   }
-  std::cout << QJsonDocument(QJsonObject{{"accepted", accepted}})
-                   .toJson(QJsonDocument::Compact).constData() << '\n';
+  std::cout << QJsonDocument(QJsonObject{{"accepted", accepted}}).toJson(QJsonDocument::Compact).constData() << '\n';
 }

@@ -1,10 +1,12 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "candidate.h"
+
 #include <QCoreApplication>
 #include <QFile>
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QJsonObject>
+
 #include <algorithm>
 #include <cstring>
 #include <iostream>
@@ -12,7 +14,7 @@
 
 // Offset-triggered permanent faults; readData requests are diagnostic only.
 class Controlled : public QIODevice {
-public:
+ public:
   QByteArray bytes;
   qint64 cursor = 0, limit;
   bool end;
@@ -28,7 +30,8 @@ public:
     return true;
   }
   bool atEnd() const override { return cursor >= limit && end; }
-protected:
+
+ protected:
   qint64 readData(char* data, qint64 requested) override {
     qint64 count = std::min({requested, limit - cursor, qint64(997)});
     if (requested > 0 && cursor >= limit) {
@@ -46,15 +49,15 @@ protected:
 };
 
 class ObservedFile : public QFile {
-public:
+ public:
   QJsonArray reads;
   qint64 delivered = 0, invalidateAt = -1;
   int borrowed = -1;
-protected:
+
+ protected:
   qint64 readData(char* data, qint64 requested) override {
     auto request = requested;
-    if (borrowed >= 0 && invalidateAt > delivered)
-      request = std::min(request, invalidateAt - delivered);
+    if (borrowed >= 0 && invalidateAt > delivered) request = std::min(request, invalidateAt - delivered);
     const auto count = QFile::readData(data, request);
     if (count > 0) delivered += count;
     // No descriptor-opening operations between close and the next hash read.
@@ -62,8 +65,7 @@ protected:
       if (::close(borrowed) != 0) std::abort();
       borrowed = -1;
     }
-    reads.append(QJsonObject{{"requested", requested}, {"engine_request", request},
-                             {"returned", count}});
+    reads.append(QJsonObject{{"requested", requested}, {"engine_request", request}, {"returned", count}});
     return count;
   }
 };
@@ -87,7 +89,8 @@ int main(int argc, char** argv) {
   if (kind == "file" || kind == "invalid-fd") {
     device = &file;
     if (!owner.open(QIODevice::ReadOnly) ||
-        !file.open(owner.handle(), QIODevice::ReadOnly, QFileDevice::DontCloseHandle)) return 4;
+        !file.open(owner.handle(), QIODevice::ReadOnly, QFileDevice::DontCloseHandle))
+      return 4;
     if (kind == "invalid-fd") {
       if (offset == 0) {
         if (::close(owner.handle()) != 0) return 5;
@@ -101,12 +104,14 @@ int main(int argc, char** argv) {
                     (unbuffered ? QIODevice::Unbuffered : QIODevice::NotOpen));
   }
   QCryptographicHash hash(QCryptographicHash::Sha256);
-  const bool completed = variant == "baseline" ? hash.addData(device)
-                                               : HashCorrectness::addData(hash, device);
-  const QJsonObject row{{"completed", completed}, {"digest", QString::fromLatin1(hash.result().toHex())},
-    {"position", device->pos()}, {"at_end", device->atEnd()}, {"error", device->errorString()},
-    {"file_error", device == &file ? int(file.error()) : -1},
-    {"reads", device == &file ? file.reads : controlled.reads}};
+  const bool completed = variant == "baseline" ? hash.addData(device) : HashCorrectness::addData(hash, device);
+  const QJsonObject row{{"completed", completed},
+                        {"digest", QString::fromLatin1(hash.result().toHex())},
+                        {"position", device->pos()},
+                        {"at_end", device->atEnd()},
+                        {"error", device->errorString()},
+                        {"file_error", device == &file ? int(file.error()) : -1},
+                        {"reads", device == &file ? file.reads : controlled.reads}};
   std::cout << QJsonDocument(row).toJson(QJsonDocument::Compact).constData() << '\n';
   // The owning QFile closes the stale descriptor only during destruction; nothing opens another fd.
 }

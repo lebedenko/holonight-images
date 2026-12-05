@@ -13,6 +13,7 @@
 #include <fcntl.h>
 #include <gtest/gtest.h>
 #include <holonight_images/isolated.h>
+#include <span>
 #include <sys/file.h>
 #include <thread>
 #include <unistd.h>
@@ -275,6 +276,7 @@ TEST(SessionCleanupLease, FailedCleanupPinsBeyondOwnerAndSessionUntilProcessExit
   QFile current(runtime + "/current");
   ASSERT_TRUE(current.open(QIODevice::ReadOnly));
   const auto path = runtime + "/generations/" + QString::fromLatin1(current.readAll().trimmed());
+  // NOLINTNEXTLINE(cppcoreguidelines-pro-type-vararg)
   const int descriptor = ::open(QFile::encodeName(path).constData(), O_RDONLY | O_DIRECTORY | O_CLOEXEC);
   ASSERT_GE(descriptor, 0);
   ASSERT_EQ(flock(descriptor, LOCK_EX | LOCK_NB), 0);
@@ -299,8 +301,9 @@ TEST(SessionCleanupLease, FailedCleanupPinsBeyondOwnerAndSessionUntilProcessExit
 }  // namespace
 int main(int argc, char** argv) {
   QCoreApplication app(argc, argv);
-  if (argc == 3 && QByteArray(argv[1]) == "--cleanup-lease-probe") {
-    return cleanupLeaseProbe(QString::fromLocal8Bit(argv[2]));
+  const std::span<char*> arguments(argv, static_cast<size_t>(argc));
+  if (arguments.size() == 3 && QByteArray(arguments[1]) == "--cleanup-lease-probe") {
+    return cleanupLeaseProbe(QString::fromLocal8Bit(arguments[2]));
   }
   testing::InitGoogleTest(&argc, argv);
   return RUN_ALL_TESTS();

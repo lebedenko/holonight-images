@@ -28,6 +28,7 @@ QByteArray png(QColor color) {
 }
 class TransactionHelper : public testing::Test {
  protected:
+  // NOLINTNEXTLINE(cppcoreguidelines-non-private-member-variables-in-classes)
   QProcess process;
   QByteArray receive(qint64 count) {
     QByteArray bytes;
@@ -79,6 +80,7 @@ const Request decodeRequest{
     .operation = Operation::Decode, .options = {.limits = limits, .bound = {30, 20}}, .metadata = true};
 class SessionHelper : public TransactionHelper {
  protected:
+  // NOLINTNEXTLINE(cppcoreguidelines-non-private-member-variables-in-classes)
   int transaction_id = 1;
   void SetUp() override {
     process.start(QString::fromLocal8Bit(HELPER_PATH), {"--session"});
@@ -122,7 +124,7 @@ class SessionHelper : public TransactionHelper {
 };
 TEST_F(SessionHelper, RepeatedTransactionsResetSourcesAndCandidateLimits) {
   for (int number = 0; number < 40; ++number) {
-    const auto color = number % 2 ? QColor(Qt::blue) : QColor(Qt::red);
+    const auto color = number % 2 != 0 ? QColor(Qt::blue) : QColor(Qt::red);
     send(0, false, inspectRequest, png(color));
     EXPECT_EQ(reply(0, inspectRequest).inspection.orientedSize, QSize(30, 20));
     for (int sequence = 1; sequence <= 4; ++sequence) {

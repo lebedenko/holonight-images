@@ -9,6 +9,7 @@
 
 #include <csignal>
 #include <cstdio>
+#include <optional>
 #include <poll.h>
 #include <span>
 #include <sys/prctl.h>
@@ -60,7 +61,7 @@ int sessionFault(QFile& input, QFile& out) {
   out.write(frame(QJsonObject{{"sessionVersion", 1}, {"command", "ready"}}));
   out.flush();
   const auto count = qFromBigEndian<quint32>(read(input, 4).constData());
-  if (!count || count > controlCeiling) {
+  if (count == 0 || count > controlCeiling) {
     return 92;
   }
   const auto record = parseControl(read(input, count));
@@ -82,6 +83,7 @@ int sessionFault(QFile& input, QFile& out) {
   }
   if (mode == "session-descendant" && fork() == 0) {
     signal(SIGTERM, SIG_IGN);
+    // NOLINTNEXTLINE(cppcoreguidelines-pro-type-vararg)
     prctl(PR_SET_NAME, "hn-session-kid");
     for (;;) {
       pause();
@@ -98,7 +100,7 @@ int sessionFault(QFile& input, QFile& out) {
   out.write(frame(response));
   out.flush();
   const auto completion_size = qFromBigEndian<quint32>(read(input, 4).constData());
-  if (!completion_size || completion_size > controlCeiling) {
+  if (completion_size == 0 || completion_size > controlCeiling) {
     return 92;
   }
   const auto completion = parseControl(read(input, completion_size));
@@ -127,41 +129,45 @@ int sessionFault(QFile& input, QFile& out) {
     pause();
   }
 }
-}  // namespace
-int main(int argc, char** argv) {
-  const std::span<char*> arguments(argv, static_cast<size_t>(argc) + 1);
-  if (argc > 2 && QByteArray(arguments[1]) == "--gate") {
-    pollfd descriptor{.fd = 0, .events = POLLIN, .revents = 0};
-    char release = 0;
-    if (poll(&descriptor, 1, 15000) != 1 || ::read(0, &release, 1) != 1 || release != 'G') {
-      return 70;
-    }
-    execv(arguments[2], arguments.subspan(2).data());
-    return 71;
+std::optional<int> transactionFault(QFile& input, QFile& out, const QJsonObject& record, Request& request,
+                                    QByteArray& mode) {
+  qint64 length = 0;
+  integer(record, "transactionVersion", 1, 1);
+  integer(record, "sequence", 0, 0);
+  Reply reply;
+  reply.inspection.outcome = Outcome::Unsupported;
+  QByteArray pixels;
+  auto response = replyControl(reply, Operation::Inspect, pixels);
+  response["transactionVersion"] = 1;
+  response["sequence"] = 0;
+  out.write(frame(response));
+  out.flush();
+  const auto nextSize = qFromBigEndian<quint32>(read(input, 4).constData());
+  if (nextSize == 0 || nextSize > controlCeiling) {
+    return 92;
   }
-  QCoreApplication app(argc, argv);
-  if (argc == 2 && QByteArray(arguments[1]) == "--session-protocol-version") {
-    std::fputs("1\n", stdout);
+  request = parseRequest(parseControl(read(input, nextSize)), length);
+  read(input, length);
+  mode = mode.mid(4);
+  if (mode == "trailing" || mode == "identity") {
+    Reply decoded;
+    decoded.decoded.outcome = Outcome::Unsupported;
+    decoded.decoded.inspection.outcome = Outcome::Unsupported;
+    auto control = replyControl(decoded, Operation::Decode, pixels);
+    control["transactionVersion"] = 1;
+    control["sequence"] = mode == "identity" ? 7 : 1;
+    out.write(frame(control));
+    if (mode == "trailing") {
+      out.write("trailing");
+    }
+    out.flush();
+    read(input, 1);
     return 0;
   }
-  QFile input;
-  QFile out;
-  if (!input.open(stdin, QIODevice::ReadOnly) || !out.open(stdout, QIODevice::WriteOnly)) {
-    return 91;
-  }
-#ifdef HN_TEST_STARTUP_TIMEOUT
-  if (argc == 2 && QByteArray(arguments[1]) == "--session") {
-    for (;;) {
-      pause();
-    }
-  }
-#endif
-  if (out.write("R", 1) != 1 || !out.flush()) {
-    return 76;
-  }
-  if (argc == 2 && QByteArray(arguments[1]) == "--session") {
-    return sessionFault(input, out);
-  }
+  return std::nullopt;
+}
+
+int oneShotFault(QFile& input, QFile& out) {
   const auto size = qFromBigEndian<quint32>(read(input, 4).constData());
   if (size > controlCeiling) {
     return 92;
@@ -171,37 +177,8 @@ int main(int argc, char** argv) {
   auto request = parseRequest(record, length);
   auto mode = readMode(input, length);
   if (mode.startsWith("txn-")) {
-    integer(record, "transactionVersion", 1, 1);
-    integer(record, "sequence", 0, 0);
-    Reply reply;
-    reply.inspection.outcome = Outcome::Unsupported;
-    QByteArray pixels;
-    auto response = replyControl(reply, Operation::Inspect, pixels);
-    response["transactionVersion"] = 1;
-    response["sequence"] = 0;
-    out.write(frame(response));
-    out.flush();
-    const auto nextSize = qFromBigEndian<quint32>(read(input, 4).constData());
-    if (nextSize == 0 || nextSize > controlCeiling) {
-      return 92;
-    }
-    request = parseRequest(parseControl(read(input, nextSize)), length);
-    read(input, length);
-    mode = mode.mid(4);
-    if (mode == "trailing" || mode == "identity") {
-      Reply decoded;
-      decoded.decoded.outcome = Outcome::Unsupported;
-      decoded.decoded.inspection.outcome = Outcome::Unsupported;
-      auto control = replyControl(decoded, Operation::Decode, pixels);
-      control["transactionVersion"] = 1;
-      control["sequence"] = mode == "identity" ? 7 : 1;
-      out.write(frame(control));
-      if (mode == "trailing") {
-        out.write("trailing");
-      }
-      out.flush();
-      read(input, 1);
-      return 0;
+    if (const auto result = transactionFault(input, out, record, request, mode)) {
+      return *result;
     }
   }
   if (mode.startsWith("payload:")) {
@@ -246,4 +223,41 @@ int main(int argc, char** argv) {
   for (;;) {
     pause();
   }
+}
+}  // namespace
+int main(int argc, char** argv) {
+  const std::span<char*> arguments(argv, static_cast<size_t>(argc) + 1);
+  if (argc > 2 && QByteArray(arguments[1]) == "--gate") {
+    pollfd descriptor{.fd = 0, .events = POLLIN, .revents = 0};
+    char release = 0;
+    if (poll(&descriptor, 1, 15000) != 1 || ::read(0, &release, 1) != 1 || release != 'G') {
+      return 70;
+    }
+    execv(arguments[2], arguments.subspan(2).data());
+    return 71;
+  }
+  QCoreApplication app(argc, argv);
+  if (argc == 2 && QByteArray(arguments[1]) == "--session-protocol-version") {
+    std::fputs("1\n", stdout);
+    return 0;
+  }
+  QFile input;
+  QFile out;
+  if (!input.open(stdin, QIODevice::ReadOnly) || !out.open(stdout, QIODevice::WriteOnly)) {
+    return 91;
+  }
+#ifdef HN_TEST_STARTUP_TIMEOUT
+  if (argc == 2 && QByteArray(arguments[1]) == "--session") {
+    for (;;) {
+      pause();
+    }
+  }
+#endif
+  if (out.write("R", 1) != 1 || !out.flush()) {
+    return 76;
+  }
+  if (argc == 2 && QByteArray(arguments[1]) == "--session") {
+    return sessionFault(input, out);
+  }
+  return oneShotFault(input, out);
 }

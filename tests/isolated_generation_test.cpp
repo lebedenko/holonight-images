@@ -19,6 +19,10 @@
 
 using namespace HolonightImages;
 namespace {
+int openLeaseDirectory(const QString& path) {
+  // NOLINTNEXTLINE(cppcoreguidelines-pro-type-vararg)
+  return open(QFile::encodeName(path).constData(), O_RDONLY | O_DIRECTORY | O_CLOEXEC);
+}
 void write(const QString& path, const QByteArray& bytes) {
   QSaveFile file(path);
   ASSERT_TRUE(file.open(QIODevice::WriteOnly));
@@ -87,16 +91,16 @@ TEST_F(ProtectedGeneration, SharesLeaseUntilLastCopyAndPinsAcrossRefresh) {
   auto held = owner.acquire();
   ASSERT_TRUE(held) << owner.diagnostic().toStdString();
   const auto old = held.runtimeDirectory();
-  const auto fd = open(QFile::encodeName(old).constData(), O_RDONLY | O_DIRECTORY | O_CLOEXEC);
-  ASSERT_GE(fd, 0);
-  EXPECT_EQ(flock(fd, LOCK_EX | LOCK_NB), -1);
+  const auto lease_fd = openLeaseDirectory(old);
+  ASSERT_GE(lease_fd, 0);
+  EXPECT_EQ(flock(lease_fd, LOCK_EX | LOCK_NB), -1);
   select(create("second"));
   ASSERT_TRUE(owner.refresh()) << owner.diagnostic().toStdString();
   EXPECT_NE(owner.acquire().runtimeDirectory(), old);
-  EXPECT_EQ(flock(fd, LOCK_EX | LOCK_NB), -1);
+  EXPECT_EQ(flock(lease_fd, LOCK_EX | LOCK_NB), -1);
   held = {};
-  EXPECT_EQ(flock(fd, LOCK_EX | LOCK_NB), 0);
-  close(fd);
+  EXPECT_EQ(flock(lease_fd, LOCK_EX | LOCK_NB), 0);
+  close(lease_fd);
 }
 TEST_F(ProtectedGeneration, FailedRefreshRevokesAcquisitionWithoutInvalidatingActiveLease) {
   RuntimeOwner owner(base);
@@ -139,10 +143,10 @@ TEST_F(ProtectedGeneration, ConcurrentAcquisitionObservesCompletedRefreshRevocat
   EXPECT_FALSE(stale.load());
   EXPECT_FALSE(owner.acquire());
   // Transactions that already acquired a lease still prevent removal.
-  const auto fd = open(QFile::encodeName(active.runtimeDirectory()).constData(), O_RDONLY | O_DIRECTORY | O_CLOEXEC);
-  ASSERT_GE(fd, 0);
-  EXPECT_EQ(flock(fd, LOCK_EX | LOCK_NB), -1);
-  close(fd);
+  const auto lease_fd = openLeaseDirectory(active.runtimeDirectory());
+  ASSERT_GE(lease_fd, 0);
+  EXPECT_EQ(flock(lease_fd, LOCK_EX | LOCK_NB), -1);
+  close(lease_fd);
 }
 TEST_F(ProtectedGeneration, RejectsSymlinkSelectorAndDigestMismatch) {
   QFile::remove(base + "/current");

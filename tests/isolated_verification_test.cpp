@@ -16,7 +16,9 @@ using namespace HolonightImages::Isolation;
 namespace {
 class RuntimeVerification : public testing::Test {
  protected:
+  // NOLINTNEXTLINE(cppcoreguidelines-non-private-member-variables-in-classes)
   QTemporaryDir directory;
+  // NOLINTNEXTLINE(cppcoreguidelines-non-private-member-variables-in-classes)
   QJsonArray files;
 
   void add(const QString& path, const QByteArray& bytes = {}) {
