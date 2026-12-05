@@ -1,5 +1,18 @@
 # HoloNight Images
 
+## Codex session scope
+
+The repository where the session starts defines its scope for the entire session.
+Start cross-repository work and umbrella work, including changing component
+pins and coordinated installation, from the HoloNight umbrella root.
+
+If the session starts in a component checkout or any directory within it,
+keep edits, Git operations, and verification scoped to that component. If the
+task requires work in the umbrella or another component, stop and tell the
+user which work must be done from a new session at the umbrella root. Changing
+directories or invoking tools against another checkout does not broaden the
+session's scope.
+
 Use Conventional Commits for every new commit: `type(scope): imperative summary`, or `type: imperative summary` when a scope adds no clarity.
 
 Own synchronous image inspection, bounded raster decoding, SVG source loading/inspection/rasterization and structured metadata.
