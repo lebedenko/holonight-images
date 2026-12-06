@@ -64,3 +64,12 @@ if(GLYCIN_BRIDGE)
   target_link_libraries(runtime-diagnostic PRIVATE Qt6::Core Qt6::Gui Qt6::Network "${GLYCIN_BRIDGE}"
     PkgConfig::GLIB PkgConfig::LCMS PkgConfig::SECCOMP PkgConfig::FONTCONFIG dl pthread m)
 endif()
+
+# Opt-in GIFLIB qualification only. Keep existing comparison and production builds independent.
+option(COMPARISON_GIFLIB "Build the private sequential GIFLIB worker" OFF)
+if(COMPARISON_GIFLIB)
+  find_package(GIF REQUIRED)
+  add_executable(giflib-worker giflib-worker.cpp)
+  target_link_libraries(giflib-worker PRIVATE Qt6::Core Qt6::Gui GIF::GIF)
+  target_compile_options(giflib-worker PRIVATE -Wall -Wextra -Wpedantic)
+endif()

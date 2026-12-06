@@ -520,3 +520,18 @@ Final checks pass: native acquisition CTest **2/2**, pinned formatting of new C+
 fixtures, changed-C++ format checks, Python compilation and whitespace checks in both
 repositories. The native socket fixture requires execution outside the agent sandbox;
 its successful outside-sandbox run is the qualifying CTest result.
+
+## GIFLIB qualification
+
+Build the optional GIFLIB worker separately from the existing native comparison
+build used to prepare the sandbox runtime. Pass a new output directory.
+
+```sh
+cmake -S experiments/comparison -B build/giflib-comparison -G Ninja -DCOMPARISON_GIFLIB=ON
+cmake --build build/giflib-comparison --target giflib-worker
+python3 experiments/comparison/giflib-qualification.py \
+  build/comparison build/giflib-comparison/giflib-worker build/giflib-qualification
+```
+
+The [qualification design note](../../docs/sdd/giflib-qualification/DESIGN.md)
+records the candidate identity, evidence and proposed Images–Viewer boundary.
