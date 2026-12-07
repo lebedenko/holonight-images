@@ -113,6 +113,7 @@ class Execution::State {
   QString unit;
   bool launched = false;
   bool session = false;
+  bool gif = false;
   bool prepared = false;
   bool retired = false;
   bool cleanup_verified = true;
@@ -128,14 +129,14 @@ class Execution::State {
       : runtime(std::move(directory)), resolved(runtime), held(std::move(lease)) {
     elapsed.start();
     QObject::connect(&process, &QProcess::readyReadStandardOutput, &process, [this] {
-      if (session && prepared && !active && process.bytesAvailable() != 0) {
+      if ((session || gif) && prepared && !active && process.bytesAvailable() != 0) {
         result.status = RuntimeStatus::ProtocolFailure;
         result.diagnostic = "unsolicited idle helper response";
         retire();
       }
     });
     QObject::connect(&process, &QProcess::finished, &process, [this] {
-      if (session && prepared && !active) {
+      if ((session || gif) && prepared && !active) {
         result.status = RuntimeStatus::ProtocolFailure;
         result.diagnostic = "helper exited while idle";
         retire();
@@ -271,7 +272,9 @@ class Execution::State {
                         "/lib64"};
     sandbox += binds;
     sandbox << "--remount-ro" << "/" << "--" << "/usr/libexec/holonight-images-helper";
-    if (session) {
+    if (gif) {
+      sandbox << "--gif";
+    } else if (session) {
       sandbox << "--session";
     }
     QStringList command{"--user",
@@ -324,13 +327,13 @@ class Execution::State {
     } catch (const ProtocolError&) {
       throw Failure{.status = RuntimeStatus::Unavailable, .message = "sandbox helper failed before readiness"};
     }
-    if (session) {
+    if (session || gif) {
       const auto length = qFromBigEndian<quint32>(receive(4).constData());
       if (length == 0 || length > controlCeiling) {
         throw ProtocolError("readiness control limit");
       }
       const auto ready = parseControl(receive(length));
-      integer(ready, "sessionVersion", 1, 1);
+      integer(ready, gif ? "gifProtocol" : "sessionVersion", 1, 1);
       if (ready.size() != 2 || ready["command"] != "ready") {
         throw ProtocolError("invalid session readiness");
       }
@@ -529,16 +532,20 @@ Execution& Execution::operator=(Execution&& other) noexcept {
 void Execution::setTransactionStartedCallback(std::function<void()> callback) {
   state_->transaction_started = std::move(callback);
 }
-TransportResult Execution::prepare(const std::atomic_bool& cancelled, bool reusable) {
+TransportResult Execution::prepare(const std::atomic_bool& cancelled, bool reusable, bool gif) {
   if (state_->prepared || state_->retired) {
     return {.status = RuntimeStatus::Unavailable, .reply = {}, .diagnostic = "execution already prepared or retired"};
   }
   state_->cancelled = &cancelled;
   state_->session = reusable;
+  state_->gif = gif;
   state_->attempt([&] {
     if (reusable && (!state_->held || !state_->held.supportsSessions())) {
       throw Failure{.status = RuntimeStatus::Unavailable,
                     .message = "reusable execution requires a session-capable generation lease"};
+    }
+    if (gif && !state_->held.supportsGifSessions()) {
+      throw Failure{.status = RuntimeStatus::Unavailable, .message = "generation does not support GIF sessions"};
     }
     state_->launch();
   });
@@ -573,6 +580,71 @@ TransportResult Execution::transaction(const Request& request, const QByteArray&
   state_->result.reply.reset();
   state_->cancelled = nullptr;
   return result;
+}
+TransportResult Execution::gifCommand(GifCommand command, const QByteArray& bytes, const Limits& limits,
+                                      const GifInfo& info, const std::atomic_bool& cancelled,
+                                      std::optional<GifReply>& reply) {
+  auto& state = *state_;
+  if (!ready()) {
+    if (state.result.status == RuntimeStatus::Success) {
+      return {.status = RuntimeStatus::Unavailable, .reply = {}, .diagnostic = "GIF session is not ready"};
+    }
+    return state.result;
+  }
+  state.cancelled = &cancelled;
+  state.active = true;
+  state.result.diagnostic.clear();
+  state.deadline = QDeadlineTimer(15000);
+  const auto started = state.elapsed.elapsed();
+  state.attempt([&] {
+    state.check();
+    if (!GenerationAccess::launchAllowed(state.held)) {
+      throw Failure{.status = RuntimeStatus::Unavailable, .message = "owner disabled after cleanup failure"};
+    }
+    state.process.waitForReadyRead(0);
+    if (state.process.bytesAvailable() != 0 || state.transaction_id == INT_MAX) {
+      throw ProtocolError("unexpected GIF reply or sequence exhaustion");
+    }
+    const int sequence = state.transaction_id - 1;
+    QJsonObject record{{"gifProtocol", 1}, {"sequence", sequence}, {"command", gifCommandName(command)}};
+    if (command == GifCommand::Open) {
+      record["bytes"] = bytes.size();
+      record["pixels"] = qMin(limits.sourcePixels, gifPixelCeiling);
+      record["extent"] = qMin(limits.sourceExtent, gifExtentCeiling);
+      record["decoded"] = qMin(limits.decodedBytes, byteCeiling);
+    }
+    state.send(frame(record));
+    state.send(bytes);
+    const auto size = qFromBigEndian<quint32>(state.receive(4).constData());
+    if (size == 0 || size > controlCeiling) {
+      throw ProtocolError("GIF reply control limit");
+    }
+    const auto control = parseControl(state.receive(size));
+    integer(control, "gifProtocol", 1, 1);
+    integer(control, "sequence", sequence, sequence);
+    const auto payload = state.receive(gifPayloadSize(control, command, limits, info));
+    reply = parseGifReply(control, payload, command, info);
+    state.process.waitForReadyRead(0);
+    if (state.process.bytesAvailable() != 0 || state.process.state() == QProcess::NotRunning) {
+      throw ProtocolError("trailing GIF response or helper exit");
+    }
+    state.check();
+    ++state.transaction_id;
+    state.result.status = RuntimeStatus::Success;
+  });
+  const bool decodeFailure = reply && (command == GifCommand::Frame ? reply->frame.status == GifFrameStatus::Damaged
+                                                                    : reply->info.outcome != Outcome::Success);
+  if (state.result.status != RuntimeStatus::Success || decodeFailure) {
+    state.retire();
+  }
+  state.active = false;
+  if (state.result.status != RuntimeStatus::Success) {
+    reply.reset();
+  }
+  state.result.elapsed = state.elapsed.elapsed();
+  state.result.operation = state.result.elapsed - started;
+  state.cancelled = nullptr;
+  return state.result;
 }
 TransportResult Execution::retire() {
   state_->cancelled = nullptr;

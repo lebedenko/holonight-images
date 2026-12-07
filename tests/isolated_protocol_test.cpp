@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
+#include "../src/isolated/gif-protocol.h"
 #include "../src/isolated/protocol.h"
 
 #include <QColorSpace>
@@ -125,4 +126,33 @@ TEST(IsolatedProtocol, StructuredMetadataRoundTrip) {
   auto metadataRequest = request;
   metadataRequest.operation = Operation::Metadata;
   EXPECT_EQ(parseReply(control, pixels, metadataRequest).metadata.facts, reply.metadata.facts);
+}
+
+TEST(GifProtocol, RejectsMalformedRepliesBeforeReadingPixels) {
+  const Limits limits{
+      .inputBytes = 1024,
+      .sourcePixels = 16,
+      .sourceExtent = 4,
+      .decodedBytes = 64,
+      .metadataBytes = 0,
+      .tiffMetadataBytes = 0,
+      .metadataRecords = 0,
+  };
+  const GifInfo info{.outcome = Outcome::Success, .canvas = QSize(2, 2), .loopDeclaration = 0};
+  const QJsonObject frame{{"gifProtocol", 1}, {"sequence", 1}, {"outcome", "frame"}, {"delay", 0}, {"bytes", 16}};
+  EXPECT_EQ(gifPayloadSize(frame, GifCommand::Frame, limits, info), 16);
+  auto invalid = frame;
+  invalid["bytes"] = 17;
+  EXPECT_THROW(gifPayloadSize(invalid, GifCommand::Frame, limits, info), ProtocolError);
+  invalid = frame;
+  invalid["delay"] = 655351;
+  EXPECT_THROW(gifPayloadSize(invalid, GifCommand::Frame, limits, info), ProtocolError);
+  invalid = frame;
+  invalid["outcome"] = "end";
+  EXPECT_THROW(gifPayloadSize(invalid, GifCommand::Frame, limits, info), ProtocolError);
+  const QJsonObject opened{
+      {"gifProtocol", 1}, {"sequence", 1}, {"outcome", "opened"}, {"width", 2},
+      {"height", 2},      {"loop", 1},     {"bytes", 0},
+  };
+  EXPECT_THROW(gifPayloadSize(opened, GifCommand::Restart, limits, info), ProtocolError);
 }

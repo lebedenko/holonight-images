@@ -10,6 +10,7 @@
 #include <QJsonArray>
 #include <QSet>
 
+#include <algorithm>
 #include <sys/stat.h>
 #include <utility>
 
@@ -39,6 +40,7 @@ QStringList verifyRuntime(const QString& root) {
   }
   const auto manifest = parseControl(fileBytes(root + "/manifest.json"));
   integer(manifest, "version", 1, 1);
+  const bool gif = manifest.contains("gifProtocol") && integer(manifest, "gifProtocol", 0, 1) == 1;
   if (manifest.contains("sessionProtocol")) {
     integer(manifest, "sessionProtocol", 0, 1);
   }
@@ -95,6 +97,11 @@ QStringList verifyRuntime(const QString& root) {
     if (!expected.contains(required)) {
       throw ProtocolError("runtime inventory incomplete");
     }
+  }
+  if (gif && std::ranges::none_of(expected, [](const QString& path) {
+        return path.startsWith("usr/lib/") && QFileInfo(path).fileName().startsWith("libgif.so.");
+      })) {
+    throw ProtocolError("GIFLIB missing from runtime inventory");
   }
   QDirIterator entries(root, QDir::AllEntries | QDir::NoDotAndDotDot | QDir::Hidden | QDir::System,
                        QDirIterator::Subdirectories);

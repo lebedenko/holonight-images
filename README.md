@@ -152,6 +152,11 @@ cmake -S . -B build/isolated -DHOLONIGHT_IMAGES_RUNTIME_TESTING=ON
 ctest --test-dir build/isolated --output-on-failure
 ```
 
+The installed [GIF session API](docs/sdd/isolated-gif-session/DESIGN.md) uses
+`GifSession` with a protected runtime generation. It returns sequential
+premultiplied frames, raw delays and the source's loop declaration.
+Isolated builds require GIFLIB and bundle its shared library with the helper.
+
 Consumers link `HolonightImages::Isolated`, include `holonight_images/isolated.h`,
 and construct `IsolatedClient` with the absolute staged
 `libexec/holonight-images/runtime` directory. Check `runtime == RuntimeStatus::Success`

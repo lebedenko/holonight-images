@@ -5,8 +5,8 @@
 #include <memory>
 
 namespace HolonightImages {
-// Infrastructure failures never manufacture a provider outcome. A result exists
-// only after a complete validated reply and verified hierarchical cleanup.
+// Infrastructure failures never manufacture a provider outcome. One-shot
+// operations verify hierarchical cleanup before returning a worker outcome.
 enum class RuntimeStatus : unsigned char { Success, Unavailable, ProtocolFailure, Timeout, CleanupFailure, Cancelled };
 // Public result fields follow the existing provider API naming.
 // NOLINTBEGIN(readability-identifier-naming)
@@ -30,6 +30,7 @@ class GenerationLease {
   explicit operator bool() const noexcept { return static_cast<bool>(state_); }
   [[nodiscard]] QString runtimeDirectory() const;
   [[nodiscard]] bool supportsSessions() const;
+  [[nodiscard]] bool supportsGifSessions() const;
 
  private:
   struct State;
@@ -126,6 +127,44 @@ class ReusableSession {
   // memory.current, or -1 when observation fails. No retained idle worker may be
   // counted as having zero memory solely because observation failed.
   [[nodiscard]] qint64 idleMemoryBytes() const;
+
+ private:
+  class State;
+  std::unique_ptr<State> state_;
+};
+// A missing declaration means one play, zero means infinite, and a positive
+// value is the number of repeats after the initial traversal.
+// NOLINTBEGIN(readability-identifier-naming)
+struct GifInfo {
+  Outcome outcome = Outcome::Damaged;
+  QSize canvas;
+  std::optional<quint16> loopDeclaration;
+};
+enum class GifFrameStatus : unsigned char { Frame, End, Damaged };
+struct GifFrame {
+  GifFrameStatus status = GifFrameStatus::Damaged;
+  QImage image;
+  int delayMilliseconds = 0;
+};
+// NOLINTEND(readability-identifier-naming)
+// Construct, call and destroy on one thread. The protected generation is held
+// for the lifetime of the session. Open captures an already-open device once.
+// Open uses the input, source extent, source pixel and decoded byte limits.
+// Each command has a separate request deadline. Successful frame replies keep
+// the worker available. Cancellation and errors retire it. Close verifies
+// terminal cleanup; destruction also retires a worker that is still available.
+class GifSession {
+ public:
+  explicit GifSession(GenerationLease generation);
+  ~GifSession();
+  GifSession(const GifSession&) = delete;
+  GifSession& operator=(const GifSession&) = delete;
+  GifSession(GifSession&&) = delete;
+  GifSession& operator=(GifSession&&) = delete;
+  IsolatedResult<GifInfo> open(QIODevice& source, const Limits& limits, const std::atomic_bool& cancelled);
+  IsolatedResult<GifFrame> nextFrame(const std::atomic_bool& cancelled);
+  IsolatedResult<GifInfo> restart(const std::atomic_bool& cancelled);
+  SessionLifecycleResult close();
 
  private:
   class State;

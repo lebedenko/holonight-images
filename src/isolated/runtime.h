@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #pragma once
-#include "protocol.h"
+#include "gif-protocol.h"
 namespace HolonightImages::Isolation {
 struct TransportResult {
   RuntimeStatus status = RuntimeStatus::Unavailable;
@@ -24,7 +24,9 @@ class Execution {
   Execution(const Execution&) = delete;
   Execution& operator=(const Execution&) = delete;
   void setTransactionStartedCallback(std::function<void()> callback);
-  TransportResult prepare(const std::atomic_bool& cancelled, bool reusable);
+  TransportResult prepare(const std::atomic_bool& cancelled, bool reusable, bool gif = false);
+  TransportResult gifCommand(GifCommand command, const QByteArray& bytes, const Limits& limits, const GifInfo& info,
+                             const std::atomic_bool& cancelled, std::optional<GifReply>& reply);
   TransportResult transaction(const Request& request, const QByteArray& input, const std::atomic_bool& cancelled,
                               const TransactionCoordinator& coordinate = {});
   TransportResult retire();

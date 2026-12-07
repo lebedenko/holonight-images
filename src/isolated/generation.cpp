@@ -77,6 +77,7 @@ struct GenerationLease::State {
   QString directory;
   QStringList binds;
   bool sessions = false;
+  bool gif_sessions = false;
   std::shared_ptr<std::atomic_bool> disabled;
   ~State() {
     if (descriptor >= 0) {
@@ -99,6 +100,7 @@ void GenerationAccess::disable(const GenerationLease& lease) {
   }
 }
 bool GenerationLease::supportsSessions() const { return state_ && state_->sessions; }
+bool GenerationLease::supportsGifSessions() const { return state_ && state_->gif_sessions; }
 QStringList GenerationAccess::binds(const GenerationLease& lease) {
   if (!lease) {
     throw Isolation::ProtocolError("no validated generation lease");
@@ -177,6 +179,7 @@ bool RuntimeOwner::refresh() {
     GenerationLease lease;
     lease.state_ = std::make_shared<GenerationLease::State>();
     lease.state_->sessions = sessions;
+    lease.state_->gif_sessions = record.contains("gifProtocol") && Isolation::integer(record, "gifProtocol", 0, 1) == 1;
     lease.state_->disabled = state_->disabled;
     lease.state_->directory = directory;
     lease.state_->binds = std::move(binds);

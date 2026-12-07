@@ -13,6 +13,8 @@
 #include <print>
 #include <stdexcept>
 using namespace HolonightImages;
+void verifyGifInventory(const QString& runtime);
+void checkGifSession(const QString& runtime, const QString& fixtures, const QString& managedRoot);
 namespace {
 const Limits limits{.inputBytes = 256 * 1024 * 1024,
                     .sourcePixels = 32000000,
@@ -49,7 +51,15 @@ int main(int argc, char** argv) {
   QCoreApplication app(argc, argv);
   const auto arguments = QCoreApplication::arguments();
   try {
-    require(argc == 3, "runtime and fixtures required");
+    require(argc == 3 || (argc == 4 && arguments[3] == "--inventory-only"), "runtime and fixtures required");
+    verifyGifInventory(arguments[1]);
+    if (argc == 4) {
+      return 0;
+    }
+    const auto managed = qEnvironmentVariable("HN_GIF_TEST_MANAGED");
+    if (!managed.isEmpty()) {
+      checkGifSession(arguments[1], arguments[2], managed);
+    }
     IsolatedClient client(arguments[1]);
     qint64 total = 0;
     qint64 peak = 0;

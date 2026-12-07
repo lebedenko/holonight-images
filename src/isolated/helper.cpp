@@ -1,6 +1,9 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "protocol.h"
 #include "verification.h"
+#ifdef HN_GIF_SESSION
+#include "gif-worker.h"
+#endif
 
 #include <QBuffer>
 #include <QCoreApplication>
@@ -16,7 +19,7 @@
 using namespace HolonightImages;
 using namespace HolonightImages::Isolation;
 namespace {
-QByteArray read(QFile& file, qint64 count) {
+QByteArray readExact(QFile& file, qint64 count) {
   QByteArray bytes;
   while (bytes.size() < count) {
     auto part = file.read(qMin<qint64>(65536, count - bytes.size()));
@@ -80,12 +83,12 @@ int serve(QFile& input, QFile& output, bool session = false, int transaction_id 
   int candidates = 0;
   QByteArray prefix;
   while (true) {
-    const auto size = qFromBigEndian<quint32>((prefix + read(input, 4 - prefix.size())).constData());
+    const auto size = qFromBigEndian<quint32>((prefix + readExact(input, 4 - prefix.size())).constData());
     if ((size == 0U) || size > controlCeiling) {
       return 72;
     }
     qint64 count = 0;
-    const auto record = parseControl(read(input, size));
+    const auto record = parseControl(readExact(input, size));
     if (session) {
       integer(record, "sessionVersion", 1, 1);
       integer(record, "transactionId", transaction_id, transaction_id);
@@ -111,7 +114,7 @@ int serve(QFile& input, QFile& output, bool session = false, int transaction_id 
       retained = transactionCommand(record, request, count, sequence, sourceDecoded, candidates, retainedBytes.size());
       sourceDecoded = retained;
     }
-    auto bytes = retained ? retainedBytes : read(input, count);
+    auto bytes = retained ? retainedBytes : readExact(input, count);
     if (transaction && sequence == 0) {
       retainedBytes = bytes;
     }
@@ -130,7 +133,7 @@ int serve(QFile& input, QFile& output, bool session = false, int transaction_id 
     if (output.write(header) != header.size() || output.write(pixels) != pixels.size() || !output.flush()) {
       return 73;
     }
-    prefix = read(input, 1);
+    prefix = readExact(input, 1);
     if (!session && prefix == "A") {
       return 0;
     }
@@ -157,6 +160,12 @@ int main(int argc, char** argv) {
     return 71;
   }
   QCoreApplication app(argc, argv);
+#ifdef HN_GIF_SESSION
+  if (argc == 2 && QByteArray(arguments[1]) == "--gif-protocol-version") {
+    std::fputs("1\n", stdout);
+    return 0;
+  }
+#endif
   if (argc == 2 && QByteArray(arguments[1]) == "--session-protocol-version") {
     std::fputs("1\n", stdout);
     return 0;
@@ -185,6 +194,11 @@ int main(int argc, char** argv) {
     if (output.write("R", 1) != 1 || !output.flush()) {
       return 76;
     }
+#ifdef HN_GIF_SESSION
+    if (argc == 2 && QByteArray(arguments[1]) == "--gif") {
+      return serveGif(input, output, readExact);
+    }
+#endif
     const bool session = argc == 2 && QByteArray(arguments[1]) == "--session";
     if (!session) {
       return serve(input, output);
@@ -198,10 +212,12 @@ int main(int argc, char** argv) {
       if (completed >= 0) {
         return completed;
       }
-      const auto acknowledgement = frame(QJsonObject{{"sessionVersion", 1},
-                                                     {"transactionId", transaction_id},
-                                                     {"sequence", -completed - 1},
-                                                     {"command", "completed"}});
+      const auto acknowledgement = frame(QJsonObject{
+          {"sessionVersion", 1},
+          {"transactionId", transaction_id},
+          {"sequence", -completed - 1},
+          {"command", "completed"},
+      });
       if (output.write(acknowledgement) != acknowledgement.size() || !output.flush()) {
         return 73;
       }

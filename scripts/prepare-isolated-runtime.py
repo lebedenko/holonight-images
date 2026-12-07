@@ -68,8 +68,15 @@ def prepare(helper, plugins, output):
         capability = subprocess.run([str(stage / 'usr/libexec/holonight-images-helper'), '--session-protocol-version'], input=b'',
                                     capture_output=True, timeout=5, check=False)
         session_protocol = int(capability.returncode == 0 and capability.stdout == b'1\n')
+        capability = subprocess.run([str(stage / 'usr/libexec/holonight-images-helper'), '--gif-protocol-version'],
+                                    input=b'', capture_output=True, timeout=5, check=False)
+        gif_protocol = int(capability.returncode == 0 and capability.stdout == b'1\n')
+        if gif_protocol and not any(Path(path).name.startswith('libgif.so.') for path in records):
+            raise ValueError('GIF capability requires a bundled GIFLIB shared library')
         manifest = dict(version=1, sessionProtocol=session_protocol,
                         files=sorted(records.values(), key=lambda r: r['path']))
+        if gif_protocol:
+            manifest['gifProtocol'] = gif_protocol
         data = (json.dumps(manifest, indent=2) + '\n').encode()
         if len(data) > 65536:
             raise ValueError('manifest exceeds runtime bound')
