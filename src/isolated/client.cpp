@@ -81,7 +81,10 @@ struct TransactionAccess {
             std::rethrow_exception(failure);
           }
           const Isolation::Request request{
-              .operation = Isolation::Operation::Decode, .options = options, .metadata = true};
+              .operation = Isolation::Operation::Decode,
+              .options = options,
+              .metadata = true,
+          };
           // Round-trip controls before sending to validate caller-supplied limits.
           qint64 count = 0;
           Isolation::parseRequest(Isolation::requestControl(request, 0), count);
@@ -121,9 +124,11 @@ IsolatedResult<Inspection> IsolatedClient::inspect(QIODevice& source, const Limi
                                                    bool metadata) const {
   return run<Inspection>(
       runtimeDirectory_, source,
-      {.operation = Isolation::Operation::Inspect,
-       .options = {.limits = limits, .bound = {}, .orientation = orientation},
-       .metadata = metadata},
+      {
+          .operation = Isolation::Operation::Inspect,
+          .options = {.limits = limits, .bound = {}, .orientation = orientation},
+          .metadata = metadata,
+      },
       cancelled, [](Isolation::Reply reply) { return std::move(reply.inspection); }, {}, generation_);
 }
 IsolatedResult<MetadataResult> IsolatedClient::readMetadata(QIODevice& source, const Limits& limits,
@@ -185,10 +190,12 @@ SessionLifecycleResult ReusableSession::retire() {
     return {.runtime = RuntimeStatus::Success, .diagnostic = {}};
   }
   const auto result = state_->execution->retire();
-  return {.runtime =
-              result.status == RuntimeStatus::CleanupFailure ? RuntimeStatus::CleanupFailure : RuntimeStatus::Success,
-          .diagnostic = result.diagnostic,
-          .startupMilliseconds = result.startup};
+  return {
+      .runtime =
+          result.status == RuntimeStatus::CleanupFailure ? RuntimeStatus::CleanupFailure : RuntimeStatus::Success,
+      .diagnostic = result.diagnostic,
+      .startupMilliseconds = result.startup,
+  };
 }
 SessionResult<DecodeResult> ReusableSession::sourceTransaction(QIODevice& source, const Limits& limits,
                                                                const std::atomic_bool& cancelled,
@@ -202,12 +209,14 @@ SessionResult<DecodeResult> ReusableSession::sourceTransaction(QIODevice& source
       {.operation = Isolation::Operation::Inspect, .options = {.limits = limits, .bound = {}}, .metadata = true},
       cancelled, [](Isolation::Reply reply) { return std::move(reply.decoded); },
       TransactionAccess::make(cancelled, coordinate), state_->lease, state_->execution.get(), &completed);
-  return {.completionAcknowledged = completed,
-          .runtime = result.runtime,
-          .result = std::move(result.result),
-          .diagnostic = result.diagnostic,
-          .elapsedMilliseconds = result.elapsedMilliseconds,
-          .peakMemoryBytes = result.peakMemoryBytes,
-          .operationMilliseconds = result.operationMilliseconds};
+  return {
+      .completionAcknowledged = completed,
+      .runtime = result.runtime,
+      .result = std::move(result.result),
+      .diagnostic = result.diagnostic,
+      .elapsedMilliseconds = result.elapsedMilliseconds,
+      .peakMemoryBytes = result.peakMemoryBytes,
+      .operationMilliseconds = result.operationMilliseconds,
+  };
 }
 }  // namespace HolonightImages
