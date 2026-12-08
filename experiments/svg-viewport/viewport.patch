@@ -1,0 +1,226 @@
+--- a/src/isolated/protocol.h
++++ b/src/isolated/protocol.h
+@@ -3,6 +3,7 @@
+ #include "limits.h"
+
+ #include <QJsonObject>
++#include <QTransform>
+
+ #include <holonight_images/isolated.h>
+ #include <stdexcept>
+@@ -12,14 +13,16 @@
+ struct ProtocolError : std::runtime_error {
+   using std::runtime_error::runtime_error;
+ };
+-enum class Operation : unsigned char { Inspect, Metadata, Decode, Svg, SvgInspect, SvgRender };
++enum class Operation : unsigned char { Inspect, Metadata, Decode, Svg, SvgInspect, SvgRender, SvgViewport };
+ constexpr int svgProtocol = 2;
+ constexpr bool isSvg(Operation operation) { return operation >= Operation::Svg; }
+ struct Request {
+   Operation operation = Operation::Inspect;
+   DecodeOptions options;
+   bool metadata{};
++  QTransform documentToDevice{};
+ };
++bool validViewport(const Request& request);
+ struct Reply {
+   Inspection inspection;
+   MetadataResult metadata;
+--- a/src/isolated/protocol.cpp
++++ b/src/isolated/protocol.cpp
+@@ -258,10 +258,25 @@
+       return 0;
+   }
+ }
++bool validViewport(const Request& request) {
++  const auto size = request.options.bound;
++  const auto& matrix = request.documentToDevice;
++  if (size.isEmpty() || size.width() > 16384 || size.height() > 16384 ||
++      static_cast<qint64>(size.width()) * size.height() > request.options.limits.decodedBytes / 4 ||
++      !matrix.isAffine() || !matrix.isInvertible()) {
++    return false;
++  }
++  for (const auto value : {matrix.m11(), matrix.m12(), matrix.m21(), matrix.m22(), matrix.dx(), matrix.dy()}) {
++    if (!std::isfinite(value) || std::abs(value) > 1048576) {
++      return false;
++    }
++  }
++  return true;
++}
+ QJsonObject requestControl(const Request& request, qint64 bytes) {
+   const auto& limits = request.options.limits;
+   if (isSvg(request.operation)) {
+-    return {
++    QJsonObject record{
+         {"version", 1},
+         {"operation", static_cast<int>(request.operation)},
+         {"svgProtocol", svgProtocol},
+@@ -271,6 +286,11 @@
+         {"width", request.options.bound.width()},
+         {"height", request.options.bound.height()},
+     };
++    if (request.operation == Operation::SvgViewport) {
++      const auto& matrix = request.documentToDevice;
++      record["transform"] = QJsonArray{matrix.m11(), matrix.m12(), matrix.m21(), matrix.m22(), matrix.dx(), matrix.dy()};
++    }
++    return record;
+   }
+   return {
+       {"version", 1},
+@@ -292,17 +312,29 @@
+ Request parseRequest(const QJsonObject& record, qint64& bytes) {
+   integer(record, "version", 1, 1);
+   Request request;
+-  request.operation = Operation(integer(record, "operation", 0, static_cast<int>(Operation::SvgRender)));
++  request.operation = Operation(integer(record, "operation", 0, static_cast<int>(Operation::SvgViewport)));
+   bytes = integer(record, "bytes", 0, byteCeiling);
+   if (isSvg(request.operation)) {
+     integer(record, "svgProtocol", svgProtocol, svgProtocol);
+-    require(record.size() == 8);
++    const bool viewport = request.operation == Operation::SvgViewport;
++    require(record.size() == (viewport ? 9 : 8));
+     request.options.limits.inputBytes = integer(record, "input", 1, svgInputCeiling);
+     request.options.limits.decodedBytes = integer(record, "decoded", 1, byteCeiling);
+     const bool inspecting = request.operation == Operation::SvgInspect;
+     request.options.bound = {
+         static_cast<int>(integer(record, "width", inspecting ? -1 : 1, inspecting ? -1 : INT_MAX)),
+         static_cast<int>(integer(record, "height", inspecting ? -1 : 1, inspecting ? -1 : INT_MAX))};
++    if (viewport) {
++      const auto values = record["transform"].toArray();
++      require(values.size() == 6);
++      for (const auto value : values) {
++        require(value.isDouble());
++      }
++      request.documentToDevice = QTransform(values[0].toDouble(), values[1].toDouble(),
++                                             values[2].toDouble(), values[3].toDouble(),
++                                             values[4].toDouble(), values[5].toDouble());
++      require(validViewport(request));
++    }
+     require(request.operation != Operation::SvgRender || bytes == 0);
+     require(bytes <= request.options.limits.inputBytes);
+     return request;
+@@ -402,7 +434,8 @@
+     require(bytes == 0 && record.size() == 14);
+     return bytes;
+   }
+-  const auto size = svgPixelSize(inspection.facts.documentSize, request.options.bound);
++  const auto size = request.operation == Operation::SvgViewport ? request.options.bound
++                                                                : svgPixelSize(inspection.facts.documentSize, request.options.bound);
+   require(!size.isEmpty() && record.size() == 18);
+   integer(record, "width", size.width(), size.width());
+   integer(record, "height", size.height(), size.height());
+@@ -421,7 +454,8 @@
+   if (isSvg(request.operation)) {
+     reply.svg.inspection = readSvgInspection(record);
+     if (bytes != 0) {
+-      const auto size = svgPixelSize(reply.svg.inspection.facts.documentSize, request.options.bound);
++      const auto size = request.operation == Operation::SvgViewport ? request.options.bound
++                                                                    : svgPixelSize(reply.svg.inspection.facts.documentSize, request.options.bound);
+       QImage image(size, svgPixelFormat);
+       require(!image.isNull() && image.sizeInBytes() == bytes);
+       std::memcpy(image.bits(), pixels.constData(), static_cast<size_t>(bytes));
+--- a/src/isolated/helper.cpp
++++ b/src/isolated/helper.cpp
+@@ -5,6 +5,8 @@
+ #include "verification.h"
+
+ #include <QBuffer>
++#include <QPainter>
++#include <cmath>
+ #include <QCoreApplication>
+ #include <QFile>
+ #include <QImageReader>
+@@ -56,6 +58,29 @@
+   device.open(QIODevice::ReadOnly);
+   const std::atomic_bool cancelled{false};
+   Reply reply;
++  if (request.operation == Operation::SvgViewport) {
++    QSvgRenderer renderer;
++    reply.svg.inspection = prepareSvg(renderer, bytes, cancelled, SvgAnimation::Disabled);
++    if (reply.svg.inspection.outcome != Outcome::Success) {
++      return reply;
++    }
++    QImage image(request.options.bound, QImage::Format_ARGB32_Premultiplied);
++    if (image.isNull()) {
++      reply.svg.inspection.outcome = Outcome::ResourceLimit;
++      return reply;
++    }
++    image.fill(Qt::transparent);
++    {
++      QPainter painter(&image);
++      const auto& transform = request.documentToDevice;
++      painter.setRenderHint(QPainter::SmoothPixmapTransform,
++                            std::hypot(transform.m11(), transform.m12()) < 1);
++      painter.setWorldTransform(transform);
++      renderer.render(&painter, QRectF(QPointF{}, reply.svg.inspection.facts.documentSize));
++    }
++    reply.svg.image = std::move(image);
++    return reply;
++  }
+   if (request.operation == Operation::Svg) {
+     reply.svg = HolonightImages::rasterizeSvg(
+         bytes, {.bound = request.options.bound, .outputBytes = request.options.limits.decodedBytes}, cancelled);
+--- a/src/isolated/client.cpp
++++ b/src/isolated/client.cpp
+@@ -40,7 +40,8 @@
+   if constexpr (std::is_same_v<T, SvgRenderResult>) {
+     if ((request.operation == Isolation::Operation::Svg && request.options.bound.isEmpty()) || limits.inputBytes <= 0 ||
+         limits.inputBytes > Isolation::svgInputCeiling || limits.decodedBytes <= 0 ||
+-        limits.decodedBytes > Isolation::byteCeiling) {
++        limits.decodedBytes > Isolation::byteCeiling ||
++        (request.operation == Isolation::Operation::SvgViewport && !Isolation::validViewport(request))) {
+       return local(Outcome::ResourceLimit);
+     }
+   } else if (!valid(limits) || limits.inputBytes > Isolation::byteCeiling ||
+@@ -88,6 +89,20 @@
+   return result;
+ }
+ }  // namespace
++namespace Experiment {
++IsolatedResult<SvgRenderResult> renderViewport(const QString& runtime, QIODevice& source, QSize viewport,
++                                               const QTransform& documentToDevice,
++                                               const std::atomic_bool& cancelled) {
++  Limits limits{};
++  limits.inputBytes = Isolation::svgInputCeiling;
++  limits.decodedBytes = Isolation::byteCeiling;
++  return run<SvgRenderResult>(
++      runtime, source,
++      {.operation = Isolation::Operation::SvgViewport, .options = {.limits = limits, .bound = viewport},
++       .documentToDevice = documentToDevice},
++      cancelled, [](Isolation::Reply reply) { return std::move(reply.svg); });
++}
++}  // namespace Experiment
+ struct TransactionAccess {
+   static Isolation::TransactionCoordinator make(const std::atomic_bool& cancelled,
+                                                 const SourceCoordinator& coordinate) {
+--- a/src/isolated/runtime.cpp
++++ b/src/isolated/runtime.cpp
+@@ -1,5 +1,10 @@
+ // SPDX-License-Identifier: GPL-3.0-or-later
+ #include "runtime.h"
++
++namespace HolonightImages::Experiment {
++thread_local int workerLaunches = 0;
++thread_local void (*workerReady)(const QString&, const QString&) = nullptr;
++}
+
+ #include "cleanup.h"
+ #include "generation.h"
+@@ -315,6 +320,7 @@
+       throw Failure{.status = RuntimeStatus::Unavailable, .message = "launcher failed to start"};
+     }
+     launched = true;
++    ++Experiment::workerLaunches;
+     while (group.isEmpty()) {
+       // Once systemd-run has started, establish ownership before observing
+       // cancellation. The trusted gate cannot consume image input meanwhile.
+@@ -358,6 +364,9 @@
+     }
+     if (timing_svg) {
+       qCDebug(svgPhases) << "launch-ns" << elapsed.nsecsElapsed() - launchStart;
++    }
++    if (Experiment::workerReady) {
++      Experiment::workerReady(unit, group);
+     }
+     result.startup = elapsed.elapsed();
+     result.status = RuntimeStatus::Success;
