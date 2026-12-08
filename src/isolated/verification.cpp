@@ -46,7 +46,7 @@ QStringList verifyRuntime(const QString& root, bool* svgCachedPng) {
   if (manifest.contains("svgCachedPng")) {
     integer(manifest, "svgCachedPng", 1, 1);
   }
-  if (svgCachedPng) {
+  if (svgCachedPng != nullptr) {
     *svgCachedPng = manifest.contains("svgCachedPng");
   }
   if (!manifest["files"].isArray()) {
@@ -95,10 +95,13 @@ QStringList verifyRuntime(const QString& root, bool* svgCachedPng) {
     }
     binds << "--ro-bind" << absolute << "/" + path;
   }
-  for (const auto* required :
-       {"usr/libexec/holonight-images-helper", "usr/lib/qt6/plugins/imageformats/libqgif.so",
-        "usr/lib/qt6/plugins/imageformats/libqjpeg.so", "usr/lib/qt6/plugins/imageformats/libqtiff.so",
-        "usr/lib/qt6/plugins/imageformats/libqwebp.so"}) {
+  for (const auto* required : {
+           "usr/libexec/holonight-images-helper",
+           "usr/lib/qt6/plugins/imageformats/libqgif.so",
+           "usr/lib/qt6/plugins/imageformats/libqjpeg.so",
+           "usr/lib/qt6/plugins/imageformats/libqtiff.so",
+           "usr/lib/qt6/plugins/imageformats/libqwebp.so",
+       }) {
     if (!expected.contains(required)) {
       throw ProtocolError("runtime inventory incomplete");
     }

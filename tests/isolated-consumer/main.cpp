@@ -16,13 +16,15 @@ using namespace HolonightImages;
 void verifyGifInventory(const QString& runtime);
 void checkGifSession(const QString& runtime, const QString& fixtures, const QString& managedRoot);
 namespace {
-const Limits limits{.inputBytes = 256 * 1024 * 1024,
-                    .sourcePixels = 32000000,
-                    .sourceExtent = 32768,
-                    .decodedBytes = 128 * 1024 * 1024,
-                    .metadataBytes = 1024 * 1024,
-                    .tiffMetadataBytes = 64 * 1024 * 1024,
-                    .metadataRecords = 4096};
+const Limits limits{
+    .inputBytes = 256 * 1024 * 1024,
+    .sourcePixels = 32000000,
+    .sourceExtent = 32768,
+    .decodedBytes = 128 * 1024 * 1024,
+    .metadataBytes = 1024 * 1024,
+    .tiffMetadataBytes = 64 * 1024 * 1024,
+    .metadataRecords = 4096,
+};
 const std::atomic_bool running{false};
 void require(bool value, const char* message) {
   if (!value) {
@@ -64,7 +66,7 @@ int main(int argc, char** argv) {
       require(svg.open(QIODevice::ReadOnly), "open protected SVG fixture");
       RuntimeOwner owner(managed + "/production");
       const auto lease = owner.acquire();
-      require(bool(lease), "protected SVG generation unavailable");
+      require(static_cast<bool>(lease), "protected SVG generation unavailable");
       const auto reply = IsolatedClient(lease).rasterizeSvg(svg, {.bound = {2, 2}}, running);
       require(reply.runtime == RuntimeStatus::Success && reply.result &&
                   reply.result->inspection.outcome == Outcome::Success && reply.result->image.size() == QSize(2, 2),
@@ -218,11 +220,13 @@ int main(int argc, char** argv) {
     svg.open(QIODevice::ReadOnly);
     auto excluded = client.decode(svg, {.limits = limits, .bound = {}}, running);
     require(excluded.result && excluded.result->outcome == Outcome::Unsupported, "SVG accepted");
-    std::puts(QJsonDocument(QJsonObject{{"decodeOperations", operations},
-                                        {"decodeTotalMs", total},
-                                        {"startupTotalMs", startup},
-                                        {"operationTotalMs", operation},
-                                        {"peakScopeMemoryBytes", peak}})
+    std::puts(QJsonDocument(QJsonObject{
+                                {"decodeOperations", operations},
+                                {"decodeTotalMs", total},
+                                {"startupTotalMs", startup},
+                                {"operationTotalMs", operation},
+                                {"peakScopeMemoryBytes", peak},
+                            })
                   .toJson(QJsonDocument::Compact)
                   .constData());
     return 0;

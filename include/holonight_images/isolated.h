@@ -176,8 +176,8 @@ class GifSession {
 // Static rendering requires a positive bound. Both byte ceilings may be lowered.
 struct IsolatedSvgRenderOptions {
   QSize bound;
-  qint64 inputBytes = 10LL * 1024 * 1024;
-  qint64 outputBytes = 256LL * 1024 * 1024;
+  qint64 inputBytes = 10LL * 1024 * 1024;    // NOLINT(readability-identifier-naming)
+  qint64 outputBytes = 256LL * 1024 * 1024;  // NOLINT(readability-identifier-naming)
 };
 using SvgSourceCoordinator = std::function<std::optional<QSize>(const SvgInspection&)>;
 

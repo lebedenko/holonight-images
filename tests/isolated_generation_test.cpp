@@ -48,22 +48,30 @@ class ProtectedGeneration : public testing::Test {
   // NOLINTEND(cppcoreguidelines-non-private-member-variables-in-classes)
   QByteArray create(const QByteArray& content, const char* omitted = nullptr) {
     QJsonArray inventory;
-    for (const auto* path :
-         {"usr/libexec/holonight-images-helper", "usr/lib/qt6/plugins/imageformats/libqgif.so",
-          "usr/lib/qt6/plugins/imageformats/libqjpeg.so", "usr/lib/qt6/plugins/imageformats/libqtiff.so",
-          "usr/lib/qt6/plugins/imageformats/libqwebp.so", "usr/lib/libQt6Svg.so.6", "usr/lib/libgif.so.7"}) {
+    for (const auto* path : {
+             "usr/libexec/holonight-images-helper",
+             "usr/lib/qt6/plugins/imageformats/libqgif.so",
+             "usr/lib/qt6/plugins/imageformats/libqjpeg.so",
+             "usr/lib/qt6/plugins/imageformats/libqtiff.so",
+             "usr/lib/qt6/plugins/imageformats/libqwebp.so",
+             "usr/lib/libQt6Svg.so.6",
+             "usr/lib/libgif.so.7",
+         }) {
       inventory.append(QJsonObject{
           {"path", path},
           {"mode", 0644},
           {"size", content.size()},
-          {"sha256", QString::fromLatin1(QCryptographicHash::hash(content, QCryptographicHash::Sha256).toHex())}});
+          {"sha256", QString::fromLatin1(QCryptographicHash::hash(content, QCryptographicHash::Sha256).toHex())},
+      });
     }
-    QJsonObject record{{"version", 1},
-                       {"files", inventory},
-                       {"sessionProtocol", 1},
-                       {"gifProtocol", 1},
-                       {"svgProtocol", Isolation::svgProtocol}};
-    if (omitted) {
+    QJsonObject record{
+        {"version", 1},
+        {"files", inventory},
+        {"sessionProtocol", 1},
+        {"gifProtocol", 1},
+        {"svgProtocol", Isolation::svgProtocol},
+    };
+    if (omitted != nullptr) {
       record.remove(omitted);
     }
     const auto manifest = QJsonDocument(record).toJson();

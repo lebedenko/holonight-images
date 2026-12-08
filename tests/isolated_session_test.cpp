@@ -41,13 +41,15 @@ TEST(SessionPreparation, CancellationDuringLaunchRetainsCleanupIdentity) {
   }
 }
 namespace {
-const Limits limits{.inputBytes = 1048576,
-                    .sourcePixels = 100000,
-                    .sourceExtent = 1000,
-                    .decodedBytes = 1048576,
-                    .metadataBytes = 1024,
-                    .tiffMetadataBytes = 1024,
-                    .metadataRecords = 100};
+const Limits limits{
+    .inputBytes = 1048576,
+    .sourcePixels = 100000,
+    .sourceExtent = 1000,
+    .decodedBytes = 1048576,
+    .metadataBytes = 1024,
+    .tiffMetadataBytes = 1024,
+    .metadataRecords = 100,
+};
 class NativeSession : public testing::Test {
  protected:
   // GoogleTest generates derived tests that share this fixture state.

@@ -54,12 +54,14 @@ class Buffer final : public QBuffer {
   int seeks_ = 0;
 };
 inline HolonightImages::Limits limits(bool constrained) {
-  return {.inputBytes = constrained ? 64 : 1024 * 1024,
-          .sourcePixels = constrained ? 16 : 1024 * 1024,
-          .sourceExtent = constrained ? 8 : 2048,
-          .decodedBytes = constrained ? 64 : 4 * 1024 * 1024,
-          .metadataBytes = constrained ? 32 : 64 * 1024,
-          .tiffMetadataBytes = constrained ? 32 : 64 * 1024,
-          .metadataRecords = constrained ? 2 : 128};
+  return {
+      .inputBytes = constrained ? 64 : 1024 * 1024,
+      .sourcePixels = constrained ? 16 : 1024 * 1024,
+      .sourceExtent = constrained ? 8 : 2048,
+      .decodedBytes = constrained ? 64 : 4 * 1024 * 1024,
+      .metadataBytes = constrained ? 32 : 64 * 1024,
+      .tiffMetadataBytes = constrained ? 32 : 64 * 1024,
+      .metadataRecords = constrained ? 2 : 128,
+  };
 }
 }  // namespace Fuzz

@@ -250,39 +250,41 @@ class Execution::State {
       }
     }
     unit = "holonight-images-" + QUuid::createUuid().toString(QUuid::Id128) + ".scope";
-    QStringList sandbox{"/usr/bin/bwrap",
-                        "--unshare-all",
-                        "--die-with-parent",
-                        "--new-session",
-                        "--clearenv",
-                        "--setenv",
-                        "PATH",
-                        "/usr/bin",
-                        "--setenv",
-                        "HOME",
-                        "/tmp",
-                        "--setenv",
-                        "QT_PLUGIN_PATH",
-                        "/usr/lib/qt6/plugins",
-                        "--setenv",
-                        "QT_IMAGEIO_MAXALLOC",
-                        QString::number(qtAllocationMiB),
-                        "--proc",
-                        "/proc",
-                        "--dev",
-                        "/dev",
-                        "--tmpfs",
-                        "/tmp",
-                        "--dir",
-                        "/run",
-                        "--dir",
-                        "/usr/lib",
-                        "--symlink",
-                        "usr/lib",
-                        "/lib",
-                        "--symlink",
-                        "usr/lib",
-                        "/lib64"};
+    QStringList sandbox{
+        "/usr/bin/bwrap",
+        "--unshare-all",
+        "--die-with-parent",
+        "--new-session",
+        "--clearenv",
+        "--setenv",
+        "PATH",
+        "/usr/bin",
+        "--setenv",
+        "HOME",
+        "/tmp",
+        "--setenv",
+        "QT_PLUGIN_PATH",
+        "/usr/lib/qt6/plugins",
+        "--setenv",
+        "QT_IMAGEIO_MAXALLOC",
+        QString::number(qtAllocationMiB),
+        "--proc",
+        "/proc",
+        "--dev",
+        "/dev",
+        "--tmpfs",
+        "/tmp",
+        "--dir",
+        "/run",
+        "--dir",
+        "/usr/lib",
+        "--symlink",
+        "usr/lib",
+        "/lib",
+        "--symlink",
+        "usr/lib",
+        "/lib64",
+    };
     sandbox += binds;
     sandbox << "--remount-ro" << "/" << "--" << "/usr/libexec/holonight-images-helper";
     if (gif) {
@@ -290,18 +292,21 @@ class Execution::State {
     } else if (session) {
       sandbox << "--session";
     }
-    QStringList command{"--user",
-                        "--scope",
-                        "--quiet",
-                        "--unit=" + unit,
-                        "--property=MemoryMax=" + QString::number(scopeMemoryCeiling),
-                        "--property=MemorySwapMax=" + QString::number(scopeSwapCeiling),
-                        resolved + "/usr/libexec/holonight-images-helper",
-                        "--gate"};
+    QStringList command{
+        "--user",
+        "--scope",
+        "--quiet",
+        "--unit=" + unit,
+        "--property=MemoryMax=" + QString::number(scopeMemoryCeiling),
+        "--property=MemorySwapMax=" + QString::number(scopeSwapCeiling),
+        resolved + "/usr/libexec/holonight-images-helper",
+        "--gate",
+    };
     command += sandbox;
-    process.setUnixProcessParameters(
-        {.flags = QProcess::UnixProcessFlag::CloseFileDescriptors | QProcess::UnixProcessFlag::CreateNewSession,
-         .lowestFileDescriptorToClose = 3});
+    process.setUnixProcessParameters({
+        .flags = QProcess::UnixProcessFlag::CloseFileDescriptors | QProcess::UnixProcessFlag::CreateNewSession,
+        .lowestFileDescriptorToClose = 3,
+    });
     process.setProcessEnvironment(environment());
     process.setStandardErrorFile(QProcess::nullDevice());
     deadline = QDeadlineTimer(15000);
@@ -425,9 +430,12 @@ class Execution::State {
         const auto bytes = replyPayloadSize(control, command, inspected);
         auto reply = parseReply(control, receive(bytes), command);
         if (timing_svg) {
-          const char* phase = command.operation == Operation::SvgInspect ? "svg-inspection-ns"
-                              : command.operation == Operation::Decode   ? "png-decode-ns"
-                                                                         : "svg-render-ns";
+          const char* phase = "svg-render-ns";
+          if (command.operation == Operation::SvgInspect) {
+            phase = "svg-inspection-ns";
+          } else if (command.operation == Operation::Decode) {
+            phase = "png-decode-ns";
+          }
           qCDebug(svgPhases) << phase << elapsed.nsecsElapsed() - exchangeStart;
         }
         check();
@@ -486,7 +494,11 @@ class Execution::State {
     result.operation = elapsed.elapsed() - operationStart;
     if (session) {
       send(frame(QJsonObject{
-          {"sessionVersion", 1}, {"transactionId", transaction_id}, {"sequence", sequence}, {"command", "complete"}}));
+          {"sessionVersion", 1},
+          {"transactionId", transaction_id},
+          {"sequence", sequence},
+          {"command", "complete"},
+      }));
       const auto length = qFromBigEndian<quint32>(receive(4).constData());
       if (length == 0 || length > controlCeiling) {
         throw ProtocolError("completion control limit");

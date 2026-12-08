@@ -33,14 +33,16 @@ class RuntimeVerification : public testing::Test {
         {"path", path},
         {"mode", 0644},
         {"size", bytes.size()},
-        {"sha256", QString::fromLatin1(QCryptographicHash::hash(bytes, QCryptographicHash::Sha256).toHex())}});
+        {"sha256", QString::fromLatin1(QCryptographicHash::hash(bytes, QCryptographicHash::Sha256).toHex())},
+    });
   }
   void manifest(const char* omitted = nullptr, int svg = svgProtocol) {
     QFile file(directory.path() + "/manifest.json");
     ASSERT_TRUE(file.open(QIODevice::WriteOnly));
     QJsonObject record{
-        {"version", 1}, {"files", files}, {"sessionProtocol", 1}, {"gifProtocol", 1}, {"svgProtocol", svg}};
-    if (omitted) {
+        {"version", 1}, {"files", files}, {"sessionProtocol", 1}, {"gifProtocol", 1}, {"svgProtocol", svg},
+    };
+    if (omitted != nullptr) {
       record.remove(omitted);
     }
     const auto bytes = QJsonDocument(record).toJson();
@@ -50,10 +52,15 @@ class RuntimeVerification : public testing::Test {
   }
   void SetUp() override {
     ASSERT_TRUE(directory.isValid());
-    for (const auto* path :
-         {"usr/libexec/holonight-images-helper", "usr/lib/qt6/plugins/imageformats/libqgif.so",
-          "usr/lib/qt6/plugins/imageformats/libqjpeg.so", "usr/lib/qt6/plugins/imageformats/libqtiff.so",
-          "usr/lib/qt6/plugins/imageformats/libqwebp.so", "usr/lib/libQt6Svg.so.6", "usr/lib/libgif.so.7"}) {
+    for (const auto* path : {
+             "usr/libexec/holonight-images-helper",
+             "usr/lib/qt6/plugins/imageformats/libqgif.so",
+             "usr/lib/qt6/plugins/imageformats/libqjpeg.so",
+             "usr/lib/qt6/plugins/imageformats/libqtiff.so",
+             "usr/lib/qt6/plugins/imageformats/libqwebp.so",
+             "usr/lib/libQt6Svg.so.6",
+             "usr/lib/libgif.so.7",
+         }) {
       add(path);
     }
     manifest();

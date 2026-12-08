@@ -10,13 +10,15 @@
 using namespace HolonightImages;
 using namespace HolonightImages::Isolation;
 namespace {
-const Limits limits{.inputBytes = 1048576,
-                    .sourcePixels = 100000,
-                    .sourceExtent = 1000,
-                    .decodedBytes = 1048576,
-                    .metadataBytes = 1024,
-                    .tiffMetadataBytes = 1024,
-                    .metadataRecords = 100};
+const Limits limits{
+    .inputBytes = 1048576,
+    .sourcePixels = 100000,
+    .sourceExtent = 1000,
+    .decodedBytes = 1048576,
+    .metadataBytes = 1024,
+    .tiffMetadataBytes = 1024,
+    .metadataRecords = 100,
+};
 QByteArray png(QColor color) {
   QImage image(30, 20, QImage::Format_ARGB32);
   image.fill(color);
@@ -76,9 +78,13 @@ class TransactionHelper : public testing::Test {
 };
 class SvgHelper : public TransactionHelper {
  protected:
+  // NOLINTNEXTLINE(cppcoreguidelines-non-private-member-variables-in-classes)
   const Request inspect{.operation = Operation::SvgInspect, .options = {.limits = limits, .bound = {}}};
+  // NOLINTNEXTLINE(cppcoreguidelines-non-private-member-variables-in-classes)
   const Request candidate{.operation = Operation::Decode, .options = {.limits = limits, .bound = {30, 20}}};
+  // NOLINTNEXTLINE(cppcoreguidelines-non-private-member-variables-in-classes)
   const Request render{.operation = Operation::SvgRender, .options = {.limits = limits, .bound = {128, 128}}};
+  // NOLINTNEXTLINE(cppcoreguidelines-non-private-member-variables-in-classes)
   const QByteArray document =
       "<svg xmlns='http://www.w3.org/2000/svg' width='7.5' height='3.5'><rect width='8' height='4' fill='red'/></svg>";
 
@@ -159,9 +165,15 @@ TEST_F(SvgHelper, RejectsAFifthCandidate) {
 }
 
 const Request inspectRequest{
-    .operation = Operation::Inspect, .options = {.limits = limits, .bound = {}}, .metadata = true};
+    .operation = Operation::Inspect,
+    .options = {.limits = limits, .bound = {}},
+    .metadata = true,
+};
 const Request decodeRequest{
-    .operation = Operation::Decode, .options = {.limits = limits, .bound = {30, 20}}, .metadata = true};
+    .operation = Operation::Decode,
+    .options = {.limits = limits, .bound = {30, 20}},
+    .metadata = true,
+};
 class SessionHelper : public TransactionHelper {
  protected:
   // NOLINTNEXTLINE(cppcoreguidelines-non-private-member-variables-in-classes)
@@ -195,7 +207,11 @@ class SessionHelper : public TransactionHelper {
   }
   void complete(int sequence) {
     process.write(frame(QJsonObject{
-        {"sessionVersion", 1}, {"transactionId", transaction_id}, {"sequence", sequence}, {"command", "complete"}}));
+        {"sessionVersion", 1},
+        {"transactionId", transaction_id},
+        {"sequence", sequence},
+        {"command", "complete"},
+    }));
     process.waitForBytesWritten();
     const auto count = qFromBigEndian<quint32>(receive(4).constData());
     const auto record = parseControl(receive(count));

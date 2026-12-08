@@ -103,7 +103,7 @@ void verifyGifInventory(const QString& runtime) {
 void checkGifSession(const QString& runtime, const QString& fixtures, const QString& managedRoot) {
   RuntimeOwner owner(managedRoot + "/production");
   const auto lease = owner.acquire();
-  require(bool(lease), owner.diagnostic());
+  require(static_cast<bool>(lease), owner.diagnostic());
   require(read(runtime + "/manifest.json") == read(lease.runtimeDirectory() + "/manifest.json"),
           "protected generation must match the relocated runtime");
   QBuffer source;

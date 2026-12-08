@@ -29,10 +29,12 @@ QJsonObject object(const QJsonObject& record, const char* key) {
   return record[key].toObject();
 }
 QJsonObject metadata(const MetadataResult& metadataResult) {
-  QJsonObject record{{"outcome", static_cast<int>(metadataResult.outcome)},
-                     {"make", metadataResult.facts.make},
-                     {"model", metadataResult.facts.model},
-                     {"lens", metadataResult.facts.lens}};
+  QJsonObject record{
+      {"outcome", static_cast<int>(metadataResult.outcome)},
+      {"make", metadataResult.facts.make},
+      {"model", metadataResult.facts.model},
+      {"lens", metadataResult.facts.lens},
+  };
   auto put = [&](const char* key, auto value) { record[key] = value ? QJsonValue(double(*value)) : QJsonValue(); };
   put("aperture", metadataResult.facts.aperture);
   put("exposure", metadataResult.facts.exposureSeconds);
@@ -74,14 +76,16 @@ MetadataResult readMetadata(const QJsonObject& record) {
   return metadataResult;
 }
 QJsonObject inspection(const Inspection& inspectionResult) {
-  return {{"outcome", static_cast<int>(inspectionResult.outcome)},
-          {"format", QString::fromLatin1(inspectionResult.format)},
-          {"width", inspectionResult.sourceSize.width()},
-          {"height", inspectionResult.sourceSize.height()},
-          {"orientedWidth", inspectionResult.orientedSize.width()},
-          {"orientedHeight", inspectionResult.orientedSize.height()},
-          {"orientation", static_cast<int>(inspectionResult.orientation)},
-          {"metadata", metadata(inspectionResult.metadata)}};
+  return {
+      {"outcome", static_cast<int>(inspectionResult.outcome)},
+      {"format", QString::fromLatin1(inspectionResult.format)},
+      {"width", inspectionResult.sourceSize.width()},
+      {"height", inspectionResult.sourceSize.height()},
+      {"orientedWidth", inspectionResult.orientedSize.width()},
+      {"orientedHeight", inspectionResult.orientedSize.height()},
+      {"orientation", static_cast<int>(inspectionResult.orientation)},
+      {"metadata", metadata(inspectionResult.metadata)},
+  };
 }
 Inspection readInspection(const QJsonObject& record, const Request& request) {
   Inspection inspectionResult;
@@ -120,9 +124,10 @@ double finite(const QJsonObject& record, const char* key) {
 }
 
 auto svgGeometry(const SvgFacts& facts) {
-  return std::array{facts.defaultSize.width(),  facts.defaultSize.height(), facts.viewBox.x(),
-                    facts.viewBox.y(),          facts.viewBox.width(),      facts.viewBox.height(),
-                    facts.documentSize.width(), facts.documentSize.height()};
+  return std::array{
+      facts.defaultSize.width(), facts.defaultSize.height(), facts.viewBox.x(),          facts.viewBox.y(),
+      facts.viewBox.width(),     facts.viewBox.height(),     facts.documentSize.width(), facts.documentSize.height(),
+  };
 }
 
 SvgInspection readSvgInspection(const QJsonObject& record) {
@@ -135,8 +140,13 @@ SvgInspection readSvgInspection(const QJsonObject& record) {
   require(status != Outcome::Unsupported || reason != SvgResourceReason::None);
   const SvgFacts facts{
       .defaultSize = {finite(record, "defaultWidth"), finite(record, "defaultHeight")},
-      .viewBox = {finite(record, "viewX"), finite(record, "viewY"), finite(record, "viewWidth"),
-                  finite(record, "viewHeight")},
+      .viewBox =
+          {
+              finite(record, "viewX"),
+              finite(record, "viewY"),
+              finite(record, "viewWidth"),
+              finite(record, "viewHeight"),
+          },
       .documentSize = {finite(record, "documentWidth"), finite(record, "documentHeight")},
   };
   const auto document = svgDocumentSize(facts.defaultSize, facts.viewBox);
@@ -150,24 +160,27 @@ SvgInspection readSvgInspection(const QJsonObject& record) {
 QJsonObject svgReplyControl(const SvgRenderResult& result, Operation operation, QByteArray& pixels) {
   const auto& inspection = result.inspection;
   const auto& facts = inspection.facts;
-  QJsonObject record{{"version", 1},
-                     {"operation", static_cast<int>(operation)},
-                     {"svgProtocol", svgProtocol},
-                     {"bytes", 0},
-                     {"outcome", static_cast<int>(inspection.outcome)},
-                     {"reason", static_cast<int>(inspection.resourceReason)},
-                     {"defaultWidth", facts.defaultSize.width()},
-                     {"defaultHeight", facts.defaultSize.height()},
-                     {"viewX", facts.viewBox.x()},
-                     {"viewY", facts.viewBox.y()},
-                     {"viewWidth", facts.viewBox.width()},
-                     {"viewHeight", facts.viewBox.height()},
-                     {"documentWidth", facts.documentSize.width()},
-                     {"documentHeight", facts.documentSize.height()}};
+  QJsonObject record{
+      {"version", 1},
+      {"operation", static_cast<int>(operation)},
+      {"svgProtocol", svgProtocol},
+      {"bytes", 0},
+      {"outcome", static_cast<int>(inspection.outcome)},
+      {"reason", static_cast<int>(inspection.resourceReason)},
+      {"defaultWidth", facts.defaultSize.width()},
+      {"defaultHeight", facts.defaultSize.height()},
+      {"viewX", facts.viewBox.x()},
+      {"viewY", facts.viewBox.y()},
+      {"viewWidth", facts.viewBox.width()},
+      {"viewHeight", facts.viewBox.height()},
+      {"documentWidth", facts.documentSize.width()},
+      {"documentHeight", facts.documentSize.height()},
+  };
   if (operation != Operation::SvgInspect && inspection.outcome == Outcome::Success) {
     const auto image = result.image.convertToFormat(svgPixelFormat);
     require(!image.isNull() && image.sizeInBytes() <= byteCeiling);
-    pixels = QByteArray(reinterpret_cast<const char*>(image.constBits()), image.sizeInBytes());
+    pixels = QByteArray(image.sizeInBytes(), Qt::Uninitialized);
+    std::memcpy(pixels.data(), image.constBits(), static_cast<size_t>(pixels.size()));
     record["bytes"] = pixels.size();
     record["width"] = image.width();
     record["height"] = image.height();
@@ -248,29 +261,33 @@ int pixelDepth(int format) {
 QJsonObject requestControl(const Request& request, qint64 bytes) {
   const auto& limits = request.options.limits;
   if (isSvg(request.operation)) {
-    return {{"version", 1},
-            {"operation", static_cast<int>(request.operation)},
-            {"svgProtocol", svgProtocol},
-            {"bytes", bytes},
-            {"input", limits.inputBytes},
-            {"decoded", limits.decodedBytes},
-            {"width", request.options.bound.width()},
-            {"height", request.options.bound.height()}};
+    return {
+        {"version", 1},
+        {"operation", static_cast<int>(request.operation)},
+        {"svgProtocol", svgProtocol},
+        {"bytes", bytes},
+        {"input", limits.inputBytes},
+        {"decoded", limits.decodedBytes},
+        {"width", request.options.bound.width()},
+        {"height", request.options.bound.height()},
+    };
   }
-  return {{"version", 1},
-          {"operation", static_cast<int>(request.operation)},
-          {"bytes", bytes},
-          {"input", limits.inputBytes},
-          {"pixels", limits.sourcePixels},
-          {"extent", limits.sourceExtent},
-          {"decoded", limits.decodedBytes},
-          {"metadataBytes", limits.metadataBytes},
-          {"tiff", limits.tiffMetadataBytes},
-          {"records", limits.metadataRecords},
-          {"width", request.options.bound.width()},
-          {"height", request.options.bound.height()},
-          {"orientation", static_cast<int>(request.options.orientation)},
-          {"metadata", request.metadata}};
+  return {
+      {"version", 1},
+      {"operation", static_cast<int>(request.operation)},
+      {"bytes", bytes},
+      {"input", limits.inputBytes},
+      {"pixels", limits.sourcePixels},
+      {"extent", limits.sourceExtent},
+      {"decoded", limits.decodedBytes},
+      {"metadataBytes", limits.metadataBytes},
+      {"tiff", limits.tiffMetadataBytes},
+      {"records", limits.metadataRecords},
+      {"width", request.options.bound.width()},
+      {"height", request.options.bound.height()},
+      {"orientation", static_cast<int>(request.options.orientation)},
+      {"metadata", request.metadata},
+  };
 }
 Request parseRequest(const QJsonObject& record, qint64& bytes) {
   integer(record, "version", 1, 1);
@@ -290,13 +307,15 @@ Request parseRequest(const QJsonObject& record, qint64& bytes) {
     require(bytes <= request.options.limits.inputBytes);
     return request;
   }
-  request.options.limits = {.inputBytes = integer(record, "input", 1, byteCeiling),
-                            .sourcePixels = integer(record, "pixels", 1, INT_MAX),
-                            .sourceExtent = static_cast<int>(integer(record, "extent", 1, INT_MAX)),
-                            .decodedBytes = integer(record, "decoded", 1, byteCeiling),
-                            .metadataBytes = integer(record, "metadataBytes", 1, byteCeiling),
-                            .tiffMetadataBytes = integer(record, "tiff", 1, byteCeiling),
-                            .metadataRecords = static_cast<int>(integer(record, "records", 1, INT_MAX))};
+  request.options.limits = {
+      .inputBytes = integer(record, "input", 1, byteCeiling),
+      .sourcePixels = integer(record, "pixels", 1, INT_MAX),
+      .sourceExtent = static_cast<int>(integer(record, "extent", 1, INT_MAX)),
+      .decodedBytes = integer(record, "decoded", 1, byteCeiling),
+      .metadataBytes = integer(record, "metadataBytes", 1, byteCeiling),
+      .tiffMetadataBytes = integer(record, "tiff", 1, byteCeiling),
+      .metadataRecords = static_cast<int>(integer(record, "records", 1, INT_MAX)),
+  };
   require(bytes <= request.options.limits.inputBytes);
   request.options.bound = {static_cast<int>(integer(record, "width", -1, INT_MAX)),
                            static_cast<int>(integer(record, "height", -1, INT_MAX))};
@@ -372,7 +391,7 @@ qint64 replyPayloadSize(const QJsonObject& record, const Request& request, const
   }
   integer(record, "svgProtocol", svgProtocol, svgProtocol);
   const auto inspection = readSvgInspection(record);
-  if (inspected) {
+  if (inspected != nullptr) {
     require((inspection.outcome == Outcome::Success || inspection.outcome == Outcome::ResourceLimit) &&
             svgGeometry(inspection.facts) == svgGeometry(inspected->facts));
   }

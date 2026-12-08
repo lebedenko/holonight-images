@@ -5,21 +5,30 @@
 #include <QColorSpace>
 #include <QJsonArray>
 
+#include <array>
 #include <gtest/gtest.h>
 using namespace HolonightImages;
 using namespace HolonightImages::Isolation;
 namespace {
-const Request request{.operation = Operation::Decode,
-                      .options = {.limits = {.inputBytes = 1048576,
-                                             .sourcePixels = 100000,
-                                             .sourceExtent = 1000,
-                                             .decodedBytes = 1048576,
-                                             .metadataBytes = 1024,
-                                             .tiffMetadataBytes = 1024,
-                                             .metadataRecords = 100},
-                                  .bound = {},
-                                  .orientation = OrientationPolicy::Apply},
-                      .metadata = true};
+const Request request{
+    .operation = Operation::Decode,
+    .options =
+        {
+            .limits =
+                {
+                    .inputBytes = 1048576,
+                    .sourcePixels = 100000,
+                    .sourceExtent = 1000,
+                    .decodedBytes = 1048576,
+                    .metadataBytes = 1024,
+                    .tiffMetadataBytes = 1024,
+                    .metadataRecords = 100,
+                },
+            .bound = {},
+            .orientation = OrientationPolicy::Apply,
+        },
+    .metadata = true,
+};
 Reply source(QImage image) {
   Reply reply;
   reply.decoded.image = std::move(image);
@@ -83,8 +92,21 @@ TEST(IsolatedProtocol, RejectsMalformedLayoutsWithoutPartialImage) {
   auto reply = source(image);
   QByteArray pixels;
   const auto original = replyControl(reply, Operation::Decode, pixels);
-  for (const auto* key : {"version", "operation", "bytes", "width", "height", "stride", "format", "color", "dpr",
-                          "palette", "text", "inspection", "outcome"}) {
+  for (const auto* key : {
+           "version",
+           "operation",
+           "bytes",
+           "width",
+           "height",
+           "stride",
+           "format",
+           "color",
+           "dpr",
+           "palette",
+           "text",
+           "inspection",
+           "outcome",
+       }) {
     auto record = original;
     record.remove(key);
     EXPECT_THROW(parseReply(record, pixels, request), ProtocolError) << key;
@@ -111,16 +133,18 @@ TEST(IsolatedProtocol, RejectsMalformedLayoutsWithoutPartialImage) {
 }
 TEST(IsolatedProtocol, StructuredMetadataRoundTrip) {
   Reply reply;
-  reply.metadata.facts = {.make = "make",
-                          .model = "model",
-                          .lens = "lens",
-                          .aperture = 1.4,
-                          .exposureSeconds = 0.003,
-                          .focalLengthMm = 45.0,
-                          .iso = 400,
-                          .latitude = 50.25,
-                          .longitude = -30.125,
-                          .altitudeMeters = 42.5};
+  reply.metadata.facts = {
+      .make = "make",
+      .model = "model",
+      .lens = "lens",
+      .aperture = 1.4,
+      .exposureSeconds = 0.003,
+      .focalLengthMm = 45.0,
+      .iso = 400,
+      .latitude = 50.25,
+      .longitude = -30.125,
+      .altitudeMeters = 42.5,
+  };
   QByteArray pixels;
   auto control = replyControl(reply, Operation::Metadata, pixels);
   auto metadataRequest = request;
@@ -177,7 +201,10 @@ TEST(SvgProtocol, ValidatesControlsBeforeReadingPixels) {
   EXPECT_THROW(parseRequest(session, count), ProtocolError);
 
   Reply reply;
-  reply.svg.inspection = {.outcome = Outcome::Success, .facts = {{7.5, 3.75}, {1, 2, 10, 5}, {7.5, 3.75}}};
+  reply.svg.inspection = {
+      .outcome = Outcome::Success,
+      .facts = {.defaultSize = {7.5, 3.75}, .viewBox = {1, 2, 10, 5}, .documentSize = {7.5, 3.75}},
+  };
   reply.svg.image = QImage(8, 4, QImage::Format_ARGB32_Premultiplied);
   reply.svg.image.fill(QColor(0, 200, 100, 128));
   QByteArray pixels;
@@ -185,15 +212,38 @@ TEST(SvgProtocol, ValidatesControlsBeforeReadingPixels) {
   EXPECT_EQ(replyPayloadSize(control, command), 128);
   const auto image = parseReply(control, pixels, command).svg.image;
   EXPECT_EQ(image, reply.svg.image.convertToFormat(QImage::Format_RGBA8888_Premultiplied));
-  for (const auto* key : {"operation", "svgProtocol", "outcome", "reason", "bytes", "defaultWidth", "viewY",
-                          "documentHeight", "width", "height", "stride", "format"}) {
+  for (const auto* key : {
+           "operation",
+           "svgProtocol",
+           "outcome",
+           "reason",
+           "bytes",
+           "defaultWidth",
+           "viewY",
+           "documentHeight",
+           "width",
+           "height",
+           "stride",
+           "format",
+       }) {
     auto invalid = control;
     invalid.remove(key);
     EXPECT_THROW(replyPayloadSize(invalid, command), ProtocolError) << key;
   }
-  const std::pair<const char*, int> mutations[] = {
-      {"operation", 2},      {"svgProtocol", 1}, {"outcome", 1}, {"reason", 1},  {"bytes", 127},
-      {"documentHeight", 4}, {"width", 7},       {"height", 5},  {"stride", 36}, {"format", QImage::Format_RGBA8888}};
+  const std::array<std::pair<const char*, int>, 10> mutations{
+      {
+          {"operation", 2},
+          {"svgProtocol", 1},
+          {"outcome", 1},
+          {"reason", 1},
+          {"bytes", 127},
+          {"documentHeight", 4},
+          {"width", 7},
+          {"height", 5},
+          {"stride", 36},
+          {"format", QImage::Format_RGBA8888},
+      },
+  };
   for (auto [key, value] : mutations) {
     auto invalid = control;
     invalid[key] = value;

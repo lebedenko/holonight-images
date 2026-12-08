@@ -176,7 +176,7 @@ int main() {
       const auto result = capture(device, point == 4 ? 6 : 10, cancelled);
       require(result.outcome == CaptureOutcome::Cancelled && result.bytes.isEmpty(), "cancel payload/outcome");
       require(device.seeks == (point == 0 ? 0 : 1), "operations after initial cancellation");
-      require(device.reads == (std::array{0, 0, 1, 2, 2}.at(point)), "operations after callback cancellation");
+      require(device.reads == std::array{0, 0, 1, 2, 2}.at(point), "operations after callback cancellation");
     }
     std::puts("source capture contract passed");
     return 0;

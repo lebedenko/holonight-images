@@ -11,6 +11,7 @@
 #include <cstdio>
 #include <optional>
 #include <poll.h>
+#include <print>
 #include <span>
 #include <sys/prctl.h>
 #include <unistd.h>
@@ -109,10 +110,12 @@ int sessionFault(QFile& input, QFile& out) {
   if (completion["command"] != "complete") {
     return 92;
   }
-  out.write(frame(QJsonObject{{"sessionVersion", 1},
-                              {"transactionId", mode == "session-ack-identity" ? 2 : 1},
-                              {"sequence", 1},
-                              {"command", "completed"}}));
+  out.write(frame(QJsonObject{
+      {"sessionVersion", 1},
+      {"transactionId", mode == "session-ack-identity" ? 2 : 1},
+      {"sequence", 1},
+      {"command", "completed"},
+  }));
   out.flush();
   if (mode == "session-idle-output") {
     QThread::msleep(20);
@@ -177,7 +180,10 @@ int svgFault(const QByteArray& mode, QFile& out) {
     }
   }
   Reply reply;
-  reply.svg.inspection = {.outcome = Outcome::Success, .facts = {{1, 1}, {0, 0, 1, 1}, {1, 1}}};
+  reply.svg.inspection = {
+      .outcome = Outcome::Success,
+      .facts = {.defaultSize = {1, 1}, .viewBox = {0, 0, 1, 1}, .documentSize = {1, 1}},
+  };
   reply.svg.image = QImage(1, 1, QImage::Format_RGBA8888_Premultiplied);
   reply.svg.image.fill(Qt::red);
   QByteArray pixels;
@@ -197,7 +203,10 @@ int svgFault(const QByteArray& mode, QFile& out) {
 
 int svgTransactionFault(QFile& input, QFile& out, const QByteArray& mode) {
   Reply reply;
-  reply.svg.inspection = {.outcome = Outcome::Success, .facts = {{1, 1}, {0, 0, 1, 1}, {1, 1}}};
+  reply.svg.inspection = {
+      .outcome = Outcome::Success,
+      .facts = {.defaultSize = {1, 1}, .viewBox = {0, 0, 1, 1}, .documentSize = {1, 1}},
+  };
   QByteArray pixels;
   auto inspection = replyControl(reply, Operation::SvgInspect, pixels);
   if (mode == "svg-inspection-geometry") {
@@ -310,7 +319,7 @@ int main(int argc, char** argv) {
     return 0;
   }
   if (argc == 2 && QByteArray(arguments[1]) == "--svg-protocol-version") {
-    std::printf("%d\n", svgProtocol);
+    std::println("{}", svgProtocol);
     return 0;
   }
   QFile input;

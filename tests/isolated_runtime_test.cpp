@@ -19,13 +19,15 @@
 #include <thread>
 using namespace HolonightImages;
 namespace {
-const Limits limits{.inputBytes = 1048576,
-                    .sourcePixels = 100000,
-                    .sourceExtent = 1000,
-                    .decodedBytes = 1048576,
-                    .metadataBytes = 1024,
-                    .tiffMetadataBytes = 1024,
-                    .metadataRecords = 100};
+const Limits limits{
+    .inputBytes = 1048576,
+    .sourcePixels = 100000,
+    .sourceExtent = 1000,
+    .decodedBytes = 1048576,
+    .metadataBytes = 1024,
+    .tiffMetadataBytes = 1024,
+    .metadataRecords = 100,
+};
 void require(bool value, const char* message) {
   if (!value) {
     throw std::runtime_error(message);
@@ -95,7 +97,7 @@ void checkSvgFaults(const IsolatedClient& fault) {
   }
   {
     QString group;
-    std::jthread cancel([&](std::stop_token stop) {
+    std::jthread cancel([&](const std::stop_token& stop) {
       QElapsedTimer clock;
       clock.start();
       while (!stop.stop_requested() && clock.elapsed() < 10000) {
@@ -114,6 +116,41 @@ void checkSvgFaults(const IsolatedClient& fault) {
     require(result.runtime == RuntimeStatus::Cancelled && !result.result, "SVG cancellation retained a reply");
     std::println("SVG request accepted, cancelled with no result, scope empty: {}", group.toStdString());
   }
+}
+void checkAlteredRuntime(const QString& original, const auto& request) {
+  QTemporaryDir temporary;
+  require(temporary.isValid(), "temporary runtime directory");
+  QDirIterator files(original, QDir::Files, QDirIterator::Subdirectories);
+  while (files.hasNext()) {
+    const auto from = files.next();
+    const auto target = temporary.path() + "/" + QDir(original).relativeFilePath(from);
+    require(QDir().mkpath(QFileInfo(target).path()) && QFile::copy(from, target), "runtime copy");
+  }
+  IsolatedClient altered(temporary.path());
+  const auto plugin = temporary.path() + "/usr/lib/qt6/plugins/imageformats/libqjpeg.so";
+  auto unavailable = [&] {
+    auto result = request(altered, "x");
+    require(result.runtime == RuntimeStatus::Unavailable && !result.result, "altered runtime accepted");
+  };
+  require(QFile::rename(plugin, temporary.path() + "/missing"), "rename fixture");
+  unavailable();
+  require(QFile::rename(temporary.path() + "/missing", plugin), "restore fixture");
+  require(chmod(QFile::encodeName(plugin).constData(), 04755) == 0, "set special mode fixture");
+  unavailable();
+  require(chmod(QFile::encodeName(plugin).constData(), 0755) == 0, "restore fixture mode");
+  const auto contents = read(plugin);
+  QFile corrupt(plugin);
+  require(corrupt.open(QIODevice::WriteOnly), "alter plugin");
+  require(corrupt.write("altered") == 7, "write alteration");
+  corrupt.close();
+  unavailable();
+  require(corrupt.open(QIODevice::WriteOnly), "restore plugin");
+  require(corrupt.write(contents) == contents.size(), "restore bytes");
+  corrupt.close();
+  QFile extra(temporary.path() + "/unexpected");
+  require(extra.open(QIODevice::WriteOnly), "extra fixture");
+  extra.close();
+  unavailable();
 }
 }  // namespace
 int main(int argc, char** argv) {
@@ -187,42 +224,7 @@ int main(int argc, char** argv) {
     cancelled = false;
     auto missing = request(IsolatedClient("/nonexistent/holonight-runtime"), "x");
     require(missing.runtime == RuntimeStatus::Unavailable && !missing.result, "missing runtime not unavailable");
-    {
-      QTemporaryDir temporary;
-      require(temporary.isValid(), "temporary runtime directory");
-      const QString& original = arguments[1];
-      QDirIterator files(original, QDir::Files, QDirIterator::Subdirectories);
-      while (files.hasNext()) {
-        const auto from = files.next();
-        const auto target = temporary.path() + "/" + QDir(original).relativeFilePath(from);
-        require(QDir().mkpath(QFileInfo(target).path()) && QFile::copy(from, target), "runtime copy");
-      }
-      IsolatedClient altered(temporary.path());
-      const auto plugin = temporary.path() + "/usr/lib/qt6/plugins/imageformats/libqjpeg.so";
-      auto unavailable = [&] {
-        auto result = request(altered, "x");
-        require(result.runtime == RuntimeStatus::Unavailable && !result.result, "altered runtime accepted");
-      };
-      require(QFile::rename(plugin, temporary.path() + "/missing"), "rename fixture");
-      unavailable();
-      require(QFile::rename(temporary.path() + "/missing", plugin), "restore fixture");
-      require(chmod(QFile::encodeName(plugin).constData(), 04755) == 0, "set special mode fixture");
-      unavailable();
-      require(chmod(QFile::encodeName(plugin).constData(), 0755) == 0, "restore fixture mode");
-      const auto contents = read(plugin);
-      QFile corrupt(plugin);
-      require(corrupt.open(QIODevice::WriteOnly), "alter plugin");
-      require(corrupt.write("altered") == 7, "write alteration");
-      corrupt.close();
-      unavailable();
-      require(corrupt.open(QIODevice::WriteOnly), "restore plugin");
-      require(corrupt.write(contents) == contents.size(), "restore bytes");
-      corrupt.close();
-      QFile extra(temporary.path() + "/unexpected");
-      require(extra.open(QIODevice::WriteOnly), "extra fixture");
-      extra.close();
-      unavailable();
-    }
+    checkAlteredRuntime(arguments[1], request);
     // Recovery uses independent known PNG bytes, not a decoder-generated oracle.
     const auto png = QByteArray::fromBase64(
         "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR4nGP4z8DQAAAEgQGALFXOsAAAAABJRU5ErkJggg==");

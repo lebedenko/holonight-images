@@ -13,6 +13,7 @@
 
 #include <cstdio>
 #include <poll.h>
+#include <print>
 #include <span>
 #include <unistd.h>
 
@@ -109,7 +110,7 @@ class SvgTransaction {
   std::unique_ptr<QSvgRenderer> renderer_;
   SvgInspection inspection_;
   bool rendered_ = false;
-  Limits limits_;
+  Limits limits_{};
 };
 // Scope all transaction resources together; acknowledgement follows its destruction.
 // NOLINTNEXTLINE(readability-function-cognitive-complexity)
@@ -216,7 +217,7 @@ int main(int argc, char** argv) {
     return 0;
   }
   if (argc == 2 && QByteArray(arguments[1]) == "--svg-protocol-version") {
-    std::printf("%d\n", svgProtocol);
+    std::println("{}", svgProtocol);
     return 0;
   }
   if (argc == 2 && QByteArray(arguments[1]) == "--session-protocol-version") {
