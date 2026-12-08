@@ -55,6 +55,15 @@ Reply execute(const Request& request, QByteArray& bytes, bool cachedPng) {
   device.open(QIODevice::ReadOnly);
   const std::atomic_bool cancelled{false};
   Reply reply;
+  if (request.operation == Operation::Svg) {
+#ifndef HN_SVG_OPERATION
+    throw ProtocolError("SVG operation unavailable");
+#else
+    reply.svg = HolonightImages::rasterizeSvg(
+        bytes, {.bound = request.options.bound, .outputBytes = request.options.limits.decodedBytes}, cancelled);
+    return reply;
+#endif
+  }
   // Sniff and reject formats outside this milestone before invoking the provider.
   const auto format = canonicalFormat(QImageReader::imageFormat(&device));
   const bool qualified = QList<QByteArray>{"png", "jpeg", "bmp", "tiff", "webp", "gif"}.contains(format);
@@ -162,6 +171,12 @@ int main(int argc, char** argv) {
   QCoreApplication app(argc, argv);
 #ifdef HN_GIF_SESSION
   if (argc == 2 && QByteArray(arguments[1]) == "--gif-protocol-version") {
+    std::fputs("1\n", stdout);
+    return 0;
+  }
+#endif
+#ifdef HN_SVG_OPERATION
+  if (argc == 2 && QByteArray(arguments[1]) == "--svg-protocol-version") {
     std::fputs("1\n", stdout);
     return 0;
   }

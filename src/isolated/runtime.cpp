@@ -206,7 +206,7 @@ class Execution::State {
   }
   // Keep scope ownership, limits and trusted gate release in security order.
   // NOLINTNEXTLINE(readability-function-cognitive-complexity)
-  void launch() {
+  void launch(bool svg) {
     QStringList binds;
     try {
       if (!held && QFileInfo::exists(runtime + "/current")) {
@@ -216,14 +216,19 @@ class Execution::State {
           throw ProtocolError(owner.diagnostic().toStdString());
         }
       }
+      bool supportsSvg = false;
       if (held) {
         if (!GenerationAccess::launchAllowed(held)) {
           throw ProtocolError("owner disabled after cleanup failure");
         }
         resolved = held.runtimeDirectory();
         binds = GenerationAccess::binds(held);
+        supportsSvg = GenerationAccess::supportsSvg(held);
       } else {
-        binds = verifyRuntime(runtime);
+        binds = verifyRuntime(runtime, &supportsSvg);
+      }
+      if (svg && !supportsSvg) {
+        throw ProtocolError("runtime does not support SVG rasterization");
       }
     } catch (const std::exception& e) {
       throw Failure{.status = RuntimeStatus::Unavailable, .message = QString::fromUtf8(e.what())};
@@ -362,6 +367,9 @@ class Execution::State {
     int candidates = 0;
     bool sourceDecoded = false;
     std::exception_ptr transactionFailure;
+    if (request.operation == Operation::Svg && (session || coordinate)) {
+      throw ProtocolError("SVG rasterization requires one-shot execution");
+    }
     auto exchange = [&](const Request& command, const QByteArray& data, bool retained) {
       try {
         if (transactionFailure) {
@@ -400,7 +408,7 @@ class Execution::State {
           integer(control, "sessionVersion", 1, 1);
           integer(control, "transactionId", transaction_id, transaction_id);
         }
-        const auto bytes = integer(control, "bytes", 0, qMin(byteCeiling, command.options.limits.decodedBytes));
+        const auto bytes = replyPayloadSize(control, command);
         auto reply = parseReply(control, receive(bytes), command);
         check();
         ++sequence;
@@ -532,7 +540,7 @@ Execution& Execution::operator=(Execution&& other) noexcept {
 void Execution::setTransactionStartedCallback(std::function<void()> callback) {
   state_->transaction_started = std::move(callback);
 }
-TransportResult Execution::prepare(const std::atomic_bool& cancelled, bool reusable, bool gif) {
+TransportResult Execution::prepare(const std::atomic_bool& cancelled, bool reusable, bool gif, bool svg) {
   if (state_->prepared || state_->retired) {
     return {.status = RuntimeStatus::Unavailable, .reply = {}, .diagnostic = "execution already prepared or retired"};
   }
@@ -547,7 +555,7 @@ TransportResult Execution::prepare(const std::atomic_bool& cancelled, bool reusa
     if (gif && !state_->held.supportsGifSessions()) {
       throw Failure{.status = RuntimeStatus::Unavailable, .message = "generation does not support GIF sessions"};
     }
-    state_->launch();
+    state_->launch(svg);
   });
   if (state_->result.status != RuntimeStatus::Success) {
     state_->retire();
@@ -566,6 +574,9 @@ TransportResult Execution::transaction(const Request& request, const QByteArray&
   } else if (cancelled.load()) {
     // No command reached the wire; readiness survives this cancellation.
     state_->result.status = RuntimeStatus::Cancelled;
+    if (!state_->session) {
+      state_->retire();
+    }
   } else {
     state_->active = true;
     state_->attempt([&] { state_->transact(request, input, coordinate); });
@@ -665,7 +676,7 @@ TransportResult dispatch(const QString& runtime, const Request& request, const Q
                          const std::atomic_bool& cancelled, const TransactionCoordinator& coordinate,
                          const GenerationLease& generation) {
   Execution execution(runtime, generation);
-  auto prepared = execution.prepare(cancelled, false);
+  auto prepared = execution.prepare(cancelled, false, false, request.operation == Operation::Svg);
   if (prepared.status != RuntimeStatus::Success) {
     return prepared;
   }

@@ -77,6 +77,13 @@ def prepare(helper, plugins, output):
                         files=sorted(records.values(), key=lambda r: r['path']))
         if gif_protocol:
             manifest['gifProtocol'] = gif_protocol
+        capability = subprocess.run([str(stage / 'usr/libexec/holonight-images-helper'), '--svg-protocol-version'],
+                                    input=b'', capture_output=True, timeout=5, check=False)
+        if capability.returncode == 0 and capability.stdout == b'1\n':
+            if not any(path.startswith('usr/lib/') and Path(path).name.startswith('libQt6Svg.so.')
+                       for path in records):
+                raise ValueError('SVG capability requires a bundled Qt SVG shared library')
+            manifest['svgProtocol'] = 1
         data = (json.dumps(manifest, indent=2) + '\n').encode()
         if len(data) > 65536:
             raise ValueError('manifest exceeds runtime bound')

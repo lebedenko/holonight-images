@@ -24,7 +24,7 @@ class Execution {
   Execution(const Execution&) = delete;
   Execution& operator=(const Execution&) = delete;
   void setTransactionStartedCallback(std::function<void()> callback);
-  TransportResult prepare(const std::atomic_bool& cancelled, bool reusable, bool gif = false);
+  TransportResult prepare(const std::atomic_bool& cancelled, bool reusable, bool gif = false, bool svg = false);
   TransportResult gifCommand(GifCommand command, const QByteArray& bytes, const Limits& limits, const GifInfo& info,
                              const std::atomic_bool& cancelled, std::optional<GifReply>& reply);
   TransportResult transaction(const Request& request, const QByteArray& input, const std::atomic_bool& cancelled,

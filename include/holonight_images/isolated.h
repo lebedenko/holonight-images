@@ -2,6 +2,7 @@
 #pragma once
 #include <functional>
 #include <holonight_images/image.h>
+#include <holonight_images/svg.h>
 #include <memory>
 
 namespace HolonightImages {
@@ -170,6 +171,12 @@ class GifSession {
   class State;
   std::unique_ptr<State> state_;
 };
+// Static rendering requires a positive bound. Both byte ceilings may be lowered.
+struct IsolatedSvgRenderOptions {
+  QSize bound;
+  qint64 inputBytes = 10LL * 1024 * 1024;
+  qint64 outputBytes = 256LL * 1024 * 1024;
+};
 // Linux, caller-owned synchronous client. No source paths, scheduling or caches.
 // Each operation creates a fresh helper. Exclusive access to source is required.
 // Capture starts at zero, preserves ownership/open state, ignores size(), and
@@ -195,6 +202,9 @@ class IsolatedClient {
                                               const std::atomic_bool& cancelled) const;
   IsolatedResult<DecodeResult> decode(QIODevice& source, const DecodeOptions& options,
                                       const std::atomic_bool& cancelled) const;
+
+  IsolatedResult<SvgRenderResult> rasterizeSvg(QIODevice& source, const IsolatedSvgRenderOptions& options,
+                                               const std::atomic_bool& cancelled) const;
 
   // One inspection, at most four cached PNG attempts, then at most one source
   // decode. Callback exceptions terminate the transaction. No helper survives

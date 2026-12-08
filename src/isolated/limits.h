@@ -8,6 +8,7 @@
 namespace HolonightImages::Isolation {
 constexpr qint64 bytesPerMiB = 1024LL * 1024;
 constexpr qint64 byteCeiling = 256 * bytesPerMiB;
+constexpr qint64 svgInputCeiling = 10 * bytesPerMiB;
 constexpr qint64 inputCeiling = byteCeiling;
 constexpr qint64 qtAllocationCeiling = 256 * bytesPerMiB;
 constexpr qint64 scopeMemoryCeiling = 2LL * 1024 * bytesPerMiB;

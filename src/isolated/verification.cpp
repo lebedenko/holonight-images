@@ -29,7 +29,7 @@ QByteArray fileBytes(const QString& path, qint64 limit = controlCeiling) {
 }  // namespace
 // Keep the ordered security/lifecycle checks together for auditing.
 // NOLINTNEXTLINE(readability-function-cognitive-complexity)
-QStringList verifyRuntime(const QString& root) {
+QStringList verifyRuntime(const QString& root, bool* supportsSvg) {
   if (!QDir::isAbsolutePath(root) || QFileInfo(root).isSymLink()) {
     throw ProtocolError("runtime must be an explicit absolute directory");
   }
@@ -41,6 +41,7 @@ QStringList verifyRuntime(const QString& root) {
   const auto manifest = parseControl(fileBytes(root + "/manifest.json"));
   integer(manifest, "version", 1, 1);
   const bool gif = manifest.contains("gifProtocol") && integer(manifest, "gifProtocol", 0, 1) == 1;
+  const bool svg = manifest.contains("svgProtocol") && integer(manifest, "svgProtocol", 0, 1) == 1;
   if (manifest.contains("sessionProtocol")) {
     integer(manifest, "sessionProtocol", 0, 1);
   }
@@ -103,6 +104,11 @@ QStringList verifyRuntime(const QString& root) {
       })) {
     throw ProtocolError("GIFLIB missing from runtime inventory");
   }
+  if (svg && std::ranges::none_of(expected, [](const QString& path) {
+        return path.startsWith("usr/lib/") && QFileInfo(path).fileName().startsWith("libQt6Svg.so.");
+      })) {
+    throw ProtocolError("Qt SVG missing from runtime inventory");
+  }
   QDirIterator entries(root, QDir::AllEntries | QDir::NoDotAndDotDot | QDir::Hidden | QDir::System,
                        QDirIterator::Subdirectories);
   while (entries.hasNext()) {
@@ -111,6 +117,9 @@ QStringList verifyRuntime(const QString& root) {
     if (info.isSymLink() || (info.isDir() ? !dirs.contains(name) : !info.isFile() || !expected.contains(name))) {
       throw ProtocolError("unexpected runtime entry");
     }
+  }
+  if (supportsSvg) {
+    *supportsSvg = svg;
   }
   return binds;
 }

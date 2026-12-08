@@ -156,3 +156,54 @@ TEST(GifProtocol, RejectsMalformedRepliesBeforeReadingPixels) {
   };
   EXPECT_THROW(gifPayloadSize(opened, GifCommand::Restart, limits, info), ProtocolError);
 }
+
+TEST(SvgProtocol, ValidatesControlsBeforeReadingPixels) {
+  auto command = request;
+  command.operation = Operation::Svg;
+  command.options.bound = {8, 8};
+  command.options.limits.inputBytes = 1024;
+  command.options.limits.decodedBytes = 128;
+  const auto input = requestControl(command, 1);
+  qint64 count = 0;
+  EXPECT_EQ(parseRequest(input, count).options.bound, command.options.bound);
+  EXPECT_EQ(count, 1);
+  for (const auto* key : {"svgProtocol", "input", "decoded", "width", "height", "bytes"}) {
+    auto invalid = input;
+    invalid[key] = -1;
+    EXPECT_THROW(parseRequest(invalid, count), ProtocolError) << key;
+  }
+  auto session = input;
+  session["sessionVersion"] = 1;
+  EXPECT_THROW(parseRequest(session, count), ProtocolError);
+
+  Reply reply;
+  reply.svg.inspection = {.outcome = Outcome::Success, .facts = {{7.5, 3.75}, {1, 2, 10, 5}, {7.5, 3.75}}};
+  reply.svg.image = QImage(8, 4, QImage::Format_ARGB32_Premultiplied);
+  reply.svg.image.fill(QColor(0, 200, 100, 128));
+  QByteArray pixels;
+  const auto control = replyControl(reply, Operation::Svg, pixels);
+  EXPECT_EQ(replyPayloadSize(control, command), 128);
+  const auto image = parseReply(control, pixels, command).svg.image;
+  EXPECT_EQ(image, reply.svg.image.convertToFormat(QImage::Format_RGBA8888_Premultiplied));
+  for (const auto* key : {"operation", "svgProtocol", "outcome", "reason", "bytes", "defaultWidth", "viewY",
+                          "documentHeight", "width", "height", "stride", "format"}) {
+    auto invalid = control;
+    invalid.remove(key);
+    EXPECT_THROW(replyPayloadSize(invalid, command), ProtocolError) << key;
+  }
+  const std::pair<const char*, int> mutations[] = {
+      {"operation", 2},      {"svgProtocol", 2}, {"outcome", 1}, {"reason", 1},  {"bytes", 127},
+      {"documentHeight", 4}, {"width", 7},       {"height", 5},  {"stride", 36}, {"format", QImage::Format_RGBA8888}};
+  for (auto [key, value] : mutations) {
+    auto invalid = control;
+    invalid[key] = value;
+    EXPECT_THROW(replyPayloadSize(invalid, command), ProtocolError) << key;
+  }
+  command.options.limits.decodedBytes--;
+  EXPECT_THROW(replyPayloadSize(control, command), ProtocolError);
+  reply.svg.inspection = {.outcome = Outcome::Unsupported, .resourceReason = SvgResourceReason::LocalImageReference};
+  const auto error = replyControl(reply, Operation::Svg, pixels);
+  EXPECT_EQ(replyPayloadSize(error, command), 0);
+  EXPECT_TRUE(pixels.isEmpty());
+  EXPECT_EQ(parseReply(error, pixels, command).svg.inspection.resourceReason, SvgResourceReason::LocalImageReference);
+}

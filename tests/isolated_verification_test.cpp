@@ -35,10 +35,14 @@ class RuntimeVerification : public testing::Test {
         {"size", bytes.size()},
         {"sha256", QString::fromLatin1(QCryptographicHash::hash(bytes, QCryptographicHash::Sha256).toHex())}});
   }
-  void manifest() {
+  void manifest(bool svg = false) {
     QFile file(directory.path() + "/manifest.json");
     ASSERT_TRUE(file.open(QIODevice::WriteOnly));
-    const auto bytes = QJsonDocument(QJsonObject{{"version", 1}, {"files", files}}).toJson();
+    QJsonObject record{{"version", 1}, {"files", files}};
+    if (svg) {
+      record["svgProtocol"] = 1;
+    }
+    const auto bytes = QJsonDocument(record).toJson();
     ASSERT_EQ(file.write(bytes), bytes.size());
     file.close();
     ASSERT_EQ(chmod(QFile::encodeName(file.fileName()).constData(), 0644), 0);
@@ -81,6 +85,17 @@ TEST_F(RuntimeVerification, CountsManifestTowardByteLimitBeforeHashingPayload) {
   } catch (const ProtocolError& error) {
     EXPECT_STREQ(error.what(), "runtime aggregate byte limit");
   }
+}
+TEST_F(RuntimeVerification, SvgCapabilityRequiresBundledQtSvg) {
+  bool svg = true;
+  EXPECT_NO_THROW(verifyRuntime(directory.path(), &svg));
+  EXPECT_FALSE(svg);
+  manifest(true);
+  EXPECT_THROW(verifyRuntime(directory.path(), &svg), ProtocolError);
+  add("usr/lib/libQt6Svg.so.6");
+  manifest(true);
+  EXPECT_NO_THROW(verifyRuntime(directory.path(), &svg));
+  EXPECT_TRUE(svg);
 }
 TEST_F(RuntimeVerification, MutableDevelopmentPrefixIsNotProtected) {
   EXPECT_NO_THROW(verifyRuntime(directory.path()));

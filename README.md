@@ -127,16 +127,15 @@ Data URIs must use the lowercase `data:` scheme and contain a decodable raster, 
 filename fallback. Fragment references in use/paint resources remain allowed. Embedded decode is subject to Qt's
 allocation ceiling and renderer resource checks, not the caller's final output-image budget.
 
-## Opt-in isolated raster client (Linux)
+## Opt-in isolated image client (Linux)
 
 `HolonightImages::Isolated` provides synchronous inspection, structured metadata and
-first-frame raster decoding. `IsolatedClient` uses a fresh sandboxed helper and
+first-frame raster decoding, and static SVG rendering. `IsolatedClient` uses a fresh sandboxed helper and
 returns success after verified exit and cleanup. Protected installations also
 support explicitly owned reusable workers; see the
 [protected-generation and session contract](docs/sdd/bounded-sandbox-reuse/DESIGN.md).
 The [original raster design and limits](docs/sdd/isolated-raster/DESIGN.md) remain
-historical. Existing in-process APIs remain available. SVG and animation sessions
-are excluded.
+historical. Existing in-process APIs remain available.
 
 Build and explicitly prepare a host-native runtime before staging (choose a **new**
 bundle output directory each time the helper changes):
@@ -151,6 +150,12 @@ cmake --install build/isolated --prefix "$PWD/build/staged"
 cmake -S . -B build/isolated -DHOLONIGHT_IMAGES_RUNTIME_TESTING=ON
 ctest --test-dir build/isolated --output-on-failure
 ```
+
+`IsolatedClient::rasterizeSvg` accepts a caller-owned seekable device and a positive
+pixel bound. It renders self-contained SVGs with animation disabled and returns
+logical geometry and owned premultiplied RGBA8 pixels. Callers can lower the 10 MiB
+input ceiling and 256 MiB output ceiling. Bundles without the SVG capability
+report `RuntimeStatus::Unavailable`. See the [isolated SVG design and acceptance commands](docs/sdd/isolated-svg/DESIGN.md).
 
 The installed [GIF session API](docs/sdd/isolated-gif-session/DESIGN.md) uses
 `GifSession` with a protected runtime generation. It returns sequential

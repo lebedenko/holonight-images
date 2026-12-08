@@ -167,6 +167,34 @@ std::optional<int> transactionFault(QFile& input, QFile& out, const QJsonObject&
   return std::nullopt;
 }
 
+int svgFault(const QByteArray& mode, QFile& out) {
+  if (mode == "svg-cancel") {
+    // The request payload has been read in full. Keep stdout empty until cancellation.
+    // NOLINTNEXTLINE(cppcoreguidelines-pro-type-vararg)
+    prctl(PR_SET_NAME, "hn-test-ready");
+    for (;;) {
+      pause();
+    }
+  }
+  Reply reply;
+  reply.svg.inspection = {.outcome = Outcome::Success, .facts = {{1, 1}, {0, 0, 1, 1}, {1, 1}}};
+  reply.svg.image = QImage(1, 1, QImage::Format_RGBA8888_Premultiplied);
+  reply.svg.image.fill(Qt::red);
+  QByteArray pixels;
+  auto control = replyControl(reply, Operation::Svg, pixels);
+  if (mode == "svg-bad-count") {
+    control["bytes"] = 8;
+  } else {
+    control["stride"] = 8;
+  }
+  // Withhold pixels and wait: the client must reject the header without reading them.
+  out.write(frame(control));
+  out.flush();
+  for (;;) {
+    pause();
+  }
+}
+
 int oneShotFault(QFile& input, QFile& out) {
   const auto size = qFromBigEndian<quint32>(read(input, 4).constData());
   if (size > controlCeiling) {
@@ -176,6 +204,9 @@ int oneShotFault(QFile& input, QFile& out) {
   const auto record = parseControl(read(input, size));
   auto request = parseRequest(record, length);
   auto mode = readMode(input, length);
+  if (request.operation == Operation::Svg) {
+    return svgFault(mode, out);
+  }
   if (mode.startsWith("txn-")) {
     if (const auto result = transactionFault(input, out, record, request, mode)) {
       return *result;
@@ -238,6 +269,10 @@ int main(int argc, char** argv) {
   }
   QCoreApplication app(argc, argv);
   if (argc == 2 && QByteArray(arguments[1]) == "--session-protocol-version") {
+    std::fputs("1\n", stdout);
+    return 0;
+  }
+  if (argc == 2 && QByteArray(arguments[1]) == "--svg-protocol-version") {
     std::fputs("1\n", stdout);
     return 0;
   }

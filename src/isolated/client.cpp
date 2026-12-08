@@ -5,6 +5,8 @@
 
 #include <QElapsedTimer>
 
+#include <type_traits>
+
 namespace HolonightImages {
 namespace {
 template <typename T, typename Select>
@@ -18,7 +20,11 @@ IsolatedResult<T> run(const QString& runtime, QIODevice& source, const Isolation
   const auto& limits = request.options.limits;
   auto local = [&](Outcome outcome) {
     T value;
-    value.outcome = outcome;
+    if constexpr (std::is_same_v<T, SvgRenderResult>) {
+      value.inspection.outcome = outcome;
+    } else {
+      value.outcome = outcome;
+    }
     result.runtime = RuntimeStatus::Success;
     result.result = std::move(value);
     result.elapsedMilliseconds = clock.elapsed();
@@ -28,9 +34,14 @@ IsolatedResult<T> run(const QString& runtime, QIODevice& source, const Isolation
     result.runtime = RuntimeStatus::Cancelled;
     return result;
   }
-  if (!valid(limits) || limits.inputBytes > Isolation::byteCeiling || limits.decodedBytes > Isolation::byteCeiling ||
-      limits.metadataBytes > Isolation::byteCeiling || limits.tiffMetadataBytes > Isolation::byteCeiling ||
-      limits.sourcePixels > INT_MAX) {
+  if constexpr (std::is_same_v<T, SvgRenderResult>) {
+    if (request.options.bound.isEmpty() || limits.inputBytes <= 0 || limits.inputBytes > Isolation::svgInputCeiling ||
+        limits.decodedBytes <= 0 || limits.decodedBytes > Isolation::byteCeiling) {
+      return local(Outcome::ResourceLimit);
+    }
+  } else if (!valid(limits) || limits.inputBytes > Isolation::byteCeiling ||
+             limits.decodedBytes > Isolation::byteCeiling || limits.metadataBytes > Isolation::byteCeiling ||
+             limits.tiffMetadataBytes > Isolation::byteCeiling || limits.sourcePixels > INT_MAX) {
     return local(Outcome::ResourceLimit);
   }
   if (request.options.orientation != OrientationPolicy::Apply &&
@@ -143,6 +154,15 @@ IsolatedResult<DecodeResult> IsolatedClient::decode(QIODevice& source, const Dec
   return run<DecodeResult>(
       runtimeDirectory_, source, {.operation = Isolation::Operation::Decode, .options = options, .metadata = true},
       cancelled, [](Isolation::Reply reply) { return std::move(reply.decoded); }, {}, generation_);
+}
+IsolatedResult<SvgRenderResult> IsolatedClient::rasterizeSvg(QIODevice& source, const IsolatedSvgRenderOptions& options,
+                                                             const std::atomic_bool& cancelled) const {
+  return run<SvgRenderResult>(
+      runtimeDirectory_, source,
+      {.operation = Isolation::Operation::Svg,
+       .options = {.limits = {.inputBytes = options.inputBytes, .decodedBytes = options.outputBytes},
+                   .bound = options.bound}},
+      cancelled, [](Isolation::Reply reply) { return std::move(reply.svg); }, {}, generation_);
 }
 DecodeResult SourceTransaction::decodeCachedPng(QIODevice& candidate, const DecodeOptions& options) {
   return exchange_(&candidate, options);

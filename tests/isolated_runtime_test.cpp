@@ -62,14 +62,55 @@ QByteArray boundaryPayload(qsizetype size) {
   }
   return payload;
 }
+void checkSvgFaults(const IsolatedClient& fault) {
+  std::atomic_bool cancelled{false};
+  auto svgRequest = [&](QByteArray bytes) {
+    QBuffer source(&bytes);
+    source.open(QIODevice::ReadOnly);
+    return fault.rasterizeSvg(source, {.bound = {1, 1}}, cancelled);
+  };
+  for (const auto* mode : {"svg-bad-count", "svg-bad-stride"}) {
+    const auto result = svgRequest(mode);
+    require(result.runtime == RuntimeStatus::ProtocolFailure && !result.result,
+            "malformed SVG header read pixels or failed cleanup");
+    const auto diagnostic = QJsonDocument::fromJson(result.diagnostic.toUtf8()).object();
+    require(diagnostic["cleanup"].toObject()["verified"].toBool(), "missing SVG fault cleanup proof");
+    std::println("{}: {}", mode, result.diagnostic.toStdString());
+  }
+  {
+    QString group;
+    std::jthread cancel([&](std::stop_token stop) {
+      QElapsedTimer clock;
+      clock.start();
+      while (!stop.stop_requested() && clock.elapsed() < 10000) {
+        group = readyScope();
+        if (!group.isEmpty()) {
+          cancelled = true;
+          return;
+        }
+        QThread::msleep(1);
+      }
+    });
+    const auto result = svgRequest("svg-cancel");
+    cancel.request_stop();
+    cancel.join();
+    require(!group.isEmpty() && empty(group), "SVG cancellation scope not observed and emptied");
+    require(result.runtime == RuntimeStatus::Cancelled && !result.result, "SVG cancellation retained a reply");
+    std::println("SVG request accepted, cancelled with no result, scope empty: {}", group.toStdString());
+  }
+}
 }  // namespace
 int main(int argc, char** argv) {
   QCoreApplication app(argc, argv);
   const auto arguments = QCoreApplication::arguments();
   try {
-    require(argc == 3, "good and fault runtimes required");
+    require(argc == 3 || (argc == 4 && arguments[3] == "--svg-only"), "good and fault runtimes required");
     IsolatedClient good(arguments[1]);
     IsolatedClient fault(arguments[2]);
+    if (argc == 4) {
+      checkSvgFaults(fault);
+      return 0;
+    }
     std::atomic_bool cancelled{false};
     auto request = [&](const IsolatedClient& client, QByteArray bytes) {
       QBuffer source(&bytes);
@@ -124,6 +165,7 @@ int main(int argc, char** argv) {
       require(empty(group), "descendant scope not empty");
       require(result.elapsedMilliseconds < 6000, "cancellation cleanup budget");
     }
+    checkSvgFaults(fault);
     cancelled = true;
     require(request(good, "unused").runtime == RuntimeStatus::Cancelled, "pre-cancellation");
     cancelled = false;
