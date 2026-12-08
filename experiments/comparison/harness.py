@@ -5,6 +5,7 @@ import hashlib
 import errno
 import fcntl
 import json
+import math
 import os
 from pathlib import Path
 import selectors
@@ -378,16 +379,39 @@ class Worker:
         if size:
             width, height, stride = (control.get(k) for k in ("width", "height", "stride"))
             if any(type(v) is not int for v in (width, height, stride)) or not (
-                    0 < width <= 32768 and 0 < height <= 32768 and width * height <= 64000000
+                    0 < width and 0 < height and (op == "quick-look-svg" or
+                    (width <= 32768 and height <= 32768 and width * height <= 64000000))
                     and stride == width * 4 and size == stride * height):
                 raise ValueError("response pixel layout")
+        if op == "quick-look-svg":
+            outcome, reason = control.get("outcome"), control.get("resource_reason")
+            if (type(outcome) is not int or outcome not in range(6)
+                    or type(reason) is not int or reason not in range(7)
+                    or (outcome == 0) != bool(size)
+                    or (reason != 0 and outcome != 1)
+                    or control.get("pixel_format") != "RGBA8-premultiplied-sRGB"):
+                raise ValueError("invalid SVG response outcome or format")
+            for key, count in (("default_size", 2), ("view_box", 4), ("document_size", 2)):
+                geometry = control.get(key)
+                if (not isinstance(geometry, list) or len(geometry) != count
+                        or any(type(v) not in (int, float) or not math.isfinite(v) for v in geometry)):
+                    raise ValueError("invalid SVG geometry")
+            if size:
+                bound = fields["width"], fields["height"]
+                if min(bound) <= 0:
+                    bound = 1024, 1024
+                if width > bound[0] or height > bound[1] or min(control["document_size"]) <= 0:
+                    raise ValueError("SVG response dimensions outside requested bound")
+            elif any(type(control.get(key)) is not int or control[key] != 0
+                     for key in ("width", "height", "stride")):
+                raise ValueError("invalid empty SVG pixel layout")
         self.checkpoint("before-pixels")
         pixels = self.transfer(size=size, deadline=deadline)
         self.copied_bytes += len(payload) + len(pixels)
         control["pixel_sha256"] = hashlib.sha256(pixels).hexdigest() if pixels else None
         control["first_pixel"] = list(pixels[:4])
         if capture_pixels:
-            control["pixels"] = list(pixels)
+            control["pixels"] = pixels if capture_pixels == "raw" else list(pixels)
         self.checkpoint("before-result")
         return control
 

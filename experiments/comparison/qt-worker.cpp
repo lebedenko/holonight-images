@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "gif-facts.h"
+#include "quick-look-svg.h"
 
 #include <QBuffer>
 #include <QColorSpace>
@@ -55,10 +56,11 @@ bool receive(QJsonObject& control, QByteArray& payload) {
   control = document.object();
   const auto bytes = control.value("bytes").toInteger(-1);
   if (bytes < 0 || bytes > inputLimit) return false;
+  if (control.value("op") == "quick-look-svg" && bytes > Comparison::quickLookSvgInputBytes) return false;
   payload.resize(bytes);
   return readExact(payload.data(), size_t(bytes));
 }
-void send(QJsonObject control, QImage image = {}) {
+void send(QJsonObject control, QImage image = {}, bool quickLookSvg = false) {
   if (!image.isNull()) {
     control["qt_color_space_valid"] = image.colorSpace().isValid();
     control["qt_profile_present"] = !image.colorSpace().iccProfile().isEmpty();
@@ -67,10 +69,12 @@ void send(QJsonObject control, QImage image = {}) {
       image = image.convertedToColorSpace(QColorSpace::SRgb);
     }
     image.convertTo(QImage::Format_RGBA8888_Premultiplied);
-    if (image.isNull() || image.width() > 32768 || image.height() > 32768 ||
-        qint64(image.width()) * image.height() > limits.sourcePixels || image.sizeInBytes() > limits.decodedBytes) {
+    if (image.isNull() || image.sizeInBytes() > limits.decodedBytes ||
+        (!quickLookSvg && (image.width() > 32768 || image.height() > 32768 ||
+                           qint64(image.width()) * image.height() > limits.sourcePixels))) {
       image = {};
-      control["outcome"] = "output-limit";
+      control["outcome"] = quickLookSvg ? QJsonValue(int(HolonightImages::Outcome::ResourceLimit))
+                                        : QJsonValue(QStringLiteral("output-limit"));
     }
   }
   control["width"] = image.width();
@@ -100,6 +104,27 @@ QJsonObject facts(const HolonightImages::MetadataResult& metadata) {
   number("altitude_meters", f.altitudeMeters);
   return o;
 }
+#ifndef WITH_GLYCIN
+void renderQuickLookSvg(const QByteArray& payload, const QJsonObject& request, const std::atomic_bool& cancelled) {
+  using namespace HolonightImages;
+  const auto inspection = inspectSvg(payload, cancelled, SvgAnimation::Disabled);
+  if (inspection.outcome != Outcome::Success) {
+    send(Comparison::svgReply(inspection));
+    return;
+  }
+  QSize bound(request["width"].toInt(), request["height"].toInt());
+  if (bound.isEmpty()) bound = QSize(1024, 1024);
+  const auto result = rasterizeSvg(
+      payload,
+      {.bound = bound, .outputBytes = Comparison::quickLookSvgOutputBytes, .animation = SvgAnimation::Disabled},
+      cancelled);
+  send(Comparison::svgReply({.outcome = result.inspection.outcome,
+                             .resourceReason = result.inspection.resourceReason,
+                             .facts = inspection.facts}),
+       result.image, true);
+}
+#endif
+
 // Discovery and completed-capsule validation share the provider policy and extraction.
 bool svgResources(const QByteArray& bytes, const std::atomic_bool& cancelled, QJsonArray& paths) {
   if (bytes.size() > 10 * 1024 * 1024 || cancelled.load()) return false;
@@ -191,6 +216,18 @@ int main(int argc, char** argv) {
       ignoreOrientation = request.value("ignore_orientation").toBool();
       loopFact = gifLoopFact(payload);
     }
+#ifndef WITH_GLYCIN
+    if (operation == "quick-look-svg") {
+      if (application.arguments().contains(QStringLiteral("--hold-quick-look-svg"))) {
+        // Acknowledge a complete request, then wait without sending a response header.
+        std::fputs("quick-look-svg received\n", stderr);
+        std::fflush(stderr);
+        return std::getc(stdin) == EOF ? 0 : 2;
+      }
+      renderQuickLookSvg(payload, request, cancelled);
+      continue;
+    }
+#endif
     if (operation == "svg-resources") {
       QJsonArray paths;
       if (svgResources(payload, cancelled, paths))

@@ -19,7 +19,9 @@ PLUGINS = tuple('/usr/lib/qt6/plugins/imageformats/' + name for name in
 EXECUTABLES = ('/usr/bin/bwrap', '/usr/bin/xdg-dbus-proxy',
                '/usr/lib/glycin-loaders/2+/glycin-image-rs', '/usr/lib/glycin-loaders/2+/glycin-svg')
 CONFIGURATION = '/configuration/glycin-loaders/2+/conf.d/comparison.conf'
-REQUIRED = {*PLUGINS, *EXECUTABLES, CONFIGURATION, '/usr/share/mime/mime.cache'}
+QT_EXECUTABLES = EXECUTABLES[:1]
+QT_REQUIRED = {*PLUGINS, *QT_EXECUTABLES, '/usr/share/mime/mime.cache'}
+REQUIRED = QT_REQUIRED | {*EXECUTABLES, CONFIGURATION}
 
 
 def host_environment():
@@ -91,7 +93,7 @@ def validate(root, binary, glycin=False):
     if stat.S_IMODE(manifest_path.stat().st_mode) != 0o644:
         raise ValueError('invalid runtime manifest mode')
     manifest = json.loads(manifest_path.read_text())
-    if (not isinstance(manifest, dict) or set(manifest) != {'version', 'files', 'entries', 'provenance'}
+    if (not isinstance(manifest, dict) or set(manifest) - {'profile'} != {'version', 'files', 'entries', 'provenance'}
             or type(manifest['version']) is not int or manifest['version'] != VERSION
             or not isinstance(manifest['files'], list) or not manifest['files']
             or not isinstance(manifest['entries'], dict) or not isinstance(manifest['provenance'], dict)):
@@ -113,11 +115,16 @@ def validate(root, binary, glycin=False):
         expected.add(name)
         targets.add(target)
         records[target] = record
-    if not REQUIRED <= targets:
+    profile = manifest.get('profile', 'comparison')
+    if profile not in ('comparison', 'qt-only') or (glycin and profile == 'qt-only'):
+        raise ValueError('invalid runtime profile')
+    executables = QT_EXECUTABLES if profile == 'qt-only' else EXECUTABLES
+    required = QT_REQUIRED if profile == 'qt-only' else REQUIRED
+    if not required <= targets:
         raise ValueError('incomplete runtime inventory')
-    if records[CONFIGURATION]['sha256'] != hashlib.sha256(loader_configuration().encode()).hexdigest():
+    if profile == 'comparison' and records[CONFIGURATION]['sha256'] != hashlib.sha256(loader_configuration().encode()).hexdigest():
         raise ValueError('invalid generated loader configuration')
-    if any(records[target]['mode'] != 0o755 for target in EXECUTABLES):
+    if any(records[target]['mode'] != 0o755 for target in executables):
         raise ValueError('runtime executable mode missing')
     directories = set()
     for name in expected:
@@ -139,6 +146,7 @@ def validate(root, binary, glycin=False):
     for identity, entry in entries.items():
         if (not isinstance(entry, dict) or set(entry) != {'destination', 'role', 'sha256'}
                 or entry['role'] not in ('qt', 'glycin') or entry['destination'] not in records
+                or (profile == 'qt-only' and entry['role'] != 'qt')
                 or entry['sha256'] != records[entry['destination']]['sha256']
                 or records[entry['destination']]['mode'] != 0o755
                 or not Path(identity).is_absolute()):
@@ -181,15 +189,17 @@ def publish(stage, output):
         raise OSError(code, os.strerror(code), str(output))
 
 
-def prepare(build, output, diagnostics=()):
+def prepare(build, output, diagnostics=(), *, qt_only=False):
     build, output = Path(build).resolve(), Path(output).absolute()
     if output.exists() or output.is_symlink():
         raise ValueError('runtime output must be new')
-    entries = [(build / name, role) for name, role in
-               (('qt-worker', 'qt'), ('glycin-worker', 'glycin'), ('fault-worker', 'qt'))]
+    workers = [('qt-worker', 'qt')]
+    if not qt_only:
+        workers += [('glycin-worker', 'glycin'), ('fault-worker', 'qt')]
+    entries = [(build / name, role) for name, role in workers]
     entries += [(Path(path).resolve(), role) for path, role in diagnostics]
     plugins = list(map(Path, PLUGINS))
-    executables = list(map(Path, EXECUTABLES))
+    executables = list(map(Path, QT_EXECUTABLES if qt_only else EXECUTABLES))
     sources = [p for p, _ in entries] + plugins + executables
     for path in sources:
         if not path.is_file():
@@ -219,10 +229,11 @@ def prepare(build, output, diagnostics=()):
                 add(path, str(path))
             elif not path.is_dir():
                 raise ValueError('unsupported MIME entry')
-        config = Path(temporary) / 'comparison.conf'
-        config.write_text(loader_configuration())
-        config.chmod(0o644)
-        add(config, CONFIGURATION)
+        if not qt_only:
+            config = Path(temporary) / 'comparison.conf'
+            config.write_text(loader_configuration())
+            config.chmod(0o644)
+            add(config, CONFIGURATION)
         provenance = {}
         for tool, args in (('/usr/bin/ldd', ['--version']), ('/usr/bin/bwrap', ['--version']),
                            ('/usr/bin/pacman', ['-Q'])):
@@ -231,6 +242,8 @@ def prepare(build, output, diagnostics=()):
             provenance[tool] = result.stdout
         manifest = dict(version=VERSION, files=sorted(files.values(), key=lambda r: r['path']),
                         entries=entry_records, provenance=provenance)
+        if qt_only:
+            manifest['profile'] = 'qt-only'
         (stage / MANIFEST).write_text(json.dumps(manifest, indent=2) + '\n')
         (stage / MANIFEST).chmod(0o644)
         validate(stage, entries[0][0])
@@ -242,13 +255,14 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('build', type=Path)
     parser.add_argument('--output', type=Path)
+    parser.add_argument('--qt-only', action='store_true')
     parser.add_argument('--diagnostic', nargs=2, action='append', default=[], metavar=('PATH', 'ROLE'))
     args = parser.parse_args()
     for _, role in args.diagnostic:
         if role not in ('qt', 'glycin'):
             parser.error('diagnostic role must be qt or glycin')
     output = args.output or args.build / 'runtime-bundle'
-    print(prepare(args.build, output, args.diagnostic))
+    print(prepare(args.build, output, args.diagnostic, qt_only=args.qt_only))
 
 
 if __name__ == '__main__':

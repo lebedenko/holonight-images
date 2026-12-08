@@ -535,3 +535,17 @@ python3 experiments/comparison/giflib-qualification.py \
 
 The [qualification design note](../../docs/sdd/giflib-qualification/DESIGN.md)
 records the candidate identity, evidence and proposed Images–Viewer boundary.
+
+## Static SVG Quick Look qualification
+
+```sh
+cmake -S experiments/comparison -B build/quick-look-svg -G Ninja -DCMAKE_BUILD_TYPE=Release
+cmake --build build/quick-look-svg --target qt-worker quick-look-direct capture-probe
+python3 experiments/comparison/quick-look-svg.py build/quick-look-svg
+```
+
+The runner prepares a Qt-only runtime bundle in a fresh ignored evidence directory.
+For standalone preparation, use `runtime_bundle.py BUILD --qt-only` with an optional
+new `--output` directory. This profile needs the Qt worker and its runtime closure
+without Rust or Glycin. The [design note](../../docs/sdd/quick-look-svg-qualification/DESIGN.md)
+records the scope, host verdict and reproduction commands.

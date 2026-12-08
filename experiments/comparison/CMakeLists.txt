@@ -12,6 +12,8 @@ target_link_libraries(comparison-provider PUBLIC Qt6::Core Qt6::Gui PRIVATE Qt6:
 add_executable(qt-worker qt-worker.cpp)
 target_link_libraries(qt-worker PRIVATE comparison-provider Qt6::Svg)
 target_compile_options(qt-worker PRIVATE -Wall -Wextra -Wpedantic)
+add_executable(quick-look-direct quick-look-direct.cpp)
+target_link_libraries(quick-look-direct PRIVATE comparison-provider)
 add_executable(fault-worker fault-worker.cpp)
 target_link_libraries(fault-worker PRIVATE Qt6::Core)
 set(GLYCIN_BRIDGE "" CACHE FILEPATH "Private Rust static library built with cargo --release --locked")
