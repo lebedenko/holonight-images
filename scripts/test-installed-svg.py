@@ -28,12 +28,14 @@ def scopes():
 
 
 def check_trace(path, fixture_root):
-    lines = path.read_text().splitlines()
-    pattern = r'^(\d+)\s+execve\("/usr/libexec/holonight-images-helper",.* = 0$'
-    workers = [(index, match[1]) for index, line in enumerate(lines) if (match := re.match(pattern, line))]
+    pattern = re.compile(r'^execve\("/usr/libexec/holonight-images-helper",.* = 0$')
+    workers = []
+    for trace in path.parent.glob(path.name + '.*'):
+        lines = trace.read_text().splitlines()
+        workers.extend((trace.suffix[1:], lines[index + 1:]) for index, line in enumerate(lines)
+                       if pattern.match(line))
     qualification.require(len(workers) == 1, 'expected one sandboxed helper execution')
-    start, pid = workers[0]
-    sandbox_calls = [line for line in lines[start + 1:] if line.split(maxsplit=1)[0] == pid]
+    pid, sandbox_calls = workers[0]
     qualification.require(any('exited with 0' in line for line in sandbox_calls), 'missing helper exit')
     qualification.require(not any(str(fixture_root) in line or 'referenced.png' in line for line in sandbox_calls),
                           'sandboxed helper touched the fixture path')
@@ -44,7 +46,7 @@ def check_trace(path, fixture_root):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('build', type=Path, help='native provider Release build')
-    parser.add_argument('bundles', type=Path, help='native runtime evidence directory with legacy and fault bundles')
+    parser.add_argument('bundles', type=Path, help='native runtime evidence directory with the current-protocol fault bundle')
     args = parser.parse_args()
     build = args.build.resolve()
     bundles = args.bundles.resolve()
@@ -64,20 +66,21 @@ def main():
         (fixtures / f'{kind}.svg').write_bytes(qualification.svg(
             square, f'<image width="24" height="24" href="data:image/{kind};base64,{encoded}"/>'))
     paths = list(fixtures.iterdir()) + [consumer, package / 'build/installed-runtime-faults']
-    paths += [directory / name for directory in (runtime, bundles / 'fault', bundles / 'legacy')
+    paths += [directory / name for directory in (runtime, bundles / 'fault')
               for name in ('manifest.json', 'usr/libexec/holonight-images-helper')]
     qualification.write_json(root / 'hashes.json', {str(path): qualification.digest(path) for path in sorted(paths)})
 
     def trial(kind, bound=128, outcome=0, reason=0, input_bytes=qualification.INPUT_LIMIT, output_bytes=256 * 1024**2,
-              bundle=runtime, runtime_status=0, trace=False):
-        name = f'{kind}-{bound}' if runtime_status == 0 else 'legacy'
+              trace=False):
+        name = f'{kind}-{bound}'
         directory = root / name
         directory.mkdir()
         pixels = directory / 'pixels.rgba'
-        command = [consumer, bundle, fixtures / f'{kind}.svg', str(bound), str(input_bytes), str(output_bytes), pixels]
+        command = [consumer, runtime, fixtures / f'{kind}.svg', str(bound), str(input_bytes), str(output_bytes), pixels,
+                   "--source-transaction"]
         if trace:
             syscall_trace = directory / 'worker.trace'
-            command = ['strace', '-f', '-s', '4096', '-e', 'trace=%file,%process', '-o', syscall_trace, *command]
+            command = ['strace', '-ff', '-s', '4096', '-e', 'trace=%file,%process', '-o', syscall_trace, *command]
         before = scopes()
         with (directory / 'stderr.log').open('w') as errors:
             record = json.loads(subprocess.check_output(command, stderr=errors, timeout=30))
@@ -86,23 +89,18 @@ def main():
         record['pixel_bytes'] = pixels.stat().st_size if pixels.exists() else 0
         qualification.write_json(directory / 'result.json', record)
         qualification.require(not record['new_populated_scopes'], record)
-        qualification.require(record['runtime'] == runtime_status, record)
-        if runtime_status:
-            qualification.require('outcome' not in record and not pixels.exists() and
-                                  json.loads(record['diagnostic'])['operation']['message'] ==
-                                  'runtime does not support SVG rasterization', record)
+        qualification.require(record['runtime'] == 0, record)
+        qualification.require((record['outcome'], record['resource_reason']) == (outcome, reason), record)
+        if outcome:
+            qualification.require(not pixels.exists(), record)
         else:
-            qualification.require((record['outcome'], record['resource_reason']) == (outcome, reason), record)
-            if outcome:
-                qualification.require(not pixels.exists(), record)
+            data = pixels.read_bytes()
+            if kind in ('vector', 'fractional', 'viewbox', 'embedded'):
+                qualification.expected_success(kind, bound, record, data)
+            elif kind == 'animated':
+                qualification.require(data == bytes((255, 0, 0, 255)) * (bound * bound), 'SVG animation applied')
             else:
-                data = pixels.read_bytes()
-                if kind in ('vector', 'fractional', 'viewbox', 'embedded'):
-                    qualification.expected_success(kind, bound, record, data)
-                elif kind == 'animated':
-                    qualification.require(data == bytes((255, 0, 0, 255)) * (bound * bound), 'SVG animation applied')
-                else:
-                    qualification.require(any(data[3::4]), 'embedded raster rendered transparent')
+                qualification.require(any(data[3::4]), 'embedded raster rendered transparent')
         if trace:
             check_trace(syscall_trace, fixtures)
         print(name, flush=True)
@@ -118,7 +116,6 @@ def main():
     trial('malformed', outcome=2)
     trial('input-budget', outcome=3)
     trial('output-budget', outcome=3, output_bytes=4)
-    trial('vector', bundle=bundles / 'legacy', runtime_status=1)
     before = scopes()
     with (root / 'faults.log').open('w') as log:
         subprocess.run([package / 'build/installed-runtime-faults', runtime, bundles / 'fault', '--svg-only'],

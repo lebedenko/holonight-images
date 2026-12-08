@@ -192,7 +192,7 @@ TEST(SvgProtocol, ValidatesControlsBeforeReadingPixels) {
     EXPECT_THROW(replyPayloadSize(invalid, command), ProtocolError) << key;
   }
   const std::pair<const char*, int> mutations[] = {
-      {"operation", 2},      {"svgProtocol", 2}, {"outcome", 1}, {"reason", 1},  {"bytes", 127},
+      {"operation", 2},      {"svgProtocol", 1}, {"outcome", 1}, {"reason", 1},  {"bytes", 127},
       {"documentHeight", 4}, {"width", 7},       {"height", 5},  {"stride", 36}, {"format", QImage::Format_RGBA8888}};
   for (auto [key, value] : mutations) {
     auto invalid = control;

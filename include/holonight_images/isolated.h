@@ -30,8 +30,6 @@ class GenerationLease {
   GenerationLease() = default;
   explicit operator bool() const noexcept { return static_cast<bool>(state_); }
   [[nodiscard]] QString runtimeDirectory() const;
-  [[nodiscard]] bool supportsSessions() const;
-  [[nodiscard]] bool supportsGifSessions() const;
 
  private:
   struct State;
@@ -177,6 +175,8 @@ struct IsolatedSvgRenderOptions {
   qint64 inputBytes = 10LL * 1024 * 1024;
   qint64 outputBytes = 256LL * 1024 * 1024;
 };
+using SvgSourceCoordinator = std::function<std::optional<QSize>(const SvgInspection&)>;
+
 // Linux, caller-owned synchronous client. No source paths, scheduling or caches.
 // Each operation creates a fresh helper. Exclusive access to source is required.
 // Capture starts at zero, preserves ownership/open state, ignores size(), and
@@ -205,6 +205,13 @@ class IsolatedClient {
 
   IsolatedResult<SvgRenderResult> rasterizeSvg(QIODevice& source, const IsolatedSvgRenderOptions& options,
                                                const std::atomic_bool& cancelled) const;
+
+  // Runs the callback synchronously after successful, validated inspection.
+  // Return no bound to finish without pixels. Callback work is provisional
+  // until the call returns Success after verified helper cleanup.
+  IsolatedResult<SvgRenderResult> svgSourceTransaction(QIODevice& source, qint64 inputBytes, qint64 outputBytes,
+                                                       const std::atomic_bool& cancelled,
+                                                       const SvgSourceCoordinator& coordinate) const;
 
   // One inspection, at most four cached PNG attempts, then at most one source
   // decode. Callback exceptions terminate the transaction. No helper survives

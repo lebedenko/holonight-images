@@ -24,11 +24,12 @@ class Execution {
   Execution(const Execution&) = delete;
   Execution& operator=(const Execution&) = delete;
   void setTransactionStartedCallback(std::function<void()> callback);
-  TransportResult prepare(const std::atomic_bool& cancelled, bool reusable, bool gif = false, bool svg = false);
+  TransportResult prepare(const std::atomic_bool& cancelled, bool reusable, bool gif = false);
   TransportResult gifCommand(GifCommand command, const QByteArray& bytes, const Limits& limits, const GifInfo& info,
                              const std::atomic_bool& cancelled, std::optional<GifReply>& reply);
   TransportResult transaction(const Request& request, const QByteArray& input, const std::atomic_bool& cancelled,
-                              const TransactionCoordinator& coordinate = {});
+                              const TransactionCoordinator& coordinate = {},
+                              const SvgSourceCoordinator& coordinateSvg = {});
   TransportResult retire();
   [[nodiscard]] bool ready() const;
   [[nodiscard]] qint64 idleMemory() const;
@@ -40,5 +41,5 @@ class Execution {
 };
 TransportResult dispatch(const QString& runtime, const Request& request, const QByteArray& input,
                          const std::atomic_bool& cancelled, const TransactionCoordinator& coordinate = {},
-                         const GenerationLease& generation = {});
+                         const GenerationLease& generation = {}, const SvgSourceCoordinator& coordinateSvg = {});
 }  // namespace HolonightImages::Isolation

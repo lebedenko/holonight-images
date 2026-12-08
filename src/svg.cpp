@@ -1,3 +1,5 @@
+#include "svg_p.h"
+
 #include <QBuffer>
 #include <QImageReader>
 #include <QPainter>
@@ -9,7 +11,6 @@
 #include <algorithm>
 #include <array>
 #include <cmath>
-#include <holonight_images/svg.h>
 
 namespace HolonightImages {
 namespace {
@@ -312,16 +313,24 @@ QSize svgPixelSize(QSizeF documentSize, QSize bound) {
   return {static_cast<int>(std::clamp<qint64>(qRound64(width), 1, bound.width())),
           static_cast<int>(std::clamp<qint64>(qRound64(height), 1, bound.height()))};
 }
-SvgInspection inspectSvg(const QByteArray& bytes, const std::atomic_bool& cancelled, SvgAnimation animation) {
-  QSvgRenderer renderer;
+SvgInspection prepareSvg(QSvgRenderer& renderer, const QByteArray& bytes, const std::atomic_bool& cancelled,
+                         SvgAnimation animation) {
   renderer.setOptions(rendererOptions(animation));
   return validate(bytes, cancelled, renderer);
+}
+SvgInspection inspectSvg(const QByteArray& bytes, const std::atomic_bool& cancelled, SvgAnimation animation) {
+  QSvgRenderer renderer;
+  return prepareSvg(renderer, bytes, cancelled, animation);
 }
 SvgRenderResult rasterizeSvg(const QByteArray& bytes, const SvgRenderOptions& options,
                              const std::atomic_bool& cancelled) {
   QSvgRenderer renderer;
-  renderer.setOptions(rendererOptions(options.animation));
-  SvgRenderResult result{.inspection = validate(bytes, cancelled, renderer), .image = {}};
+  const auto inspection = prepareSvg(renderer, bytes, cancelled, options.animation);
+  return renderPreparedSvg(renderer, inspection, options, cancelled);
+}
+SvgRenderResult renderPreparedSvg(QSvgRenderer& renderer, const SvgInspection& inspection,
+                                  const SvgRenderOptions& options, const std::atomic_bool& cancelled) {
+  SvgRenderResult result{.inspection = inspection, .image = {}};
   if (result.inspection.outcome != Outcome::Success) {
     return result;
   }

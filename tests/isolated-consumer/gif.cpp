@@ -103,7 +103,7 @@ void verifyGifInventory(const QString& runtime) {
 void checkGifSession(const QString& runtime, const QString& fixtures, const QString& managedRoot) {
   RuntimeOwner owner(managedRoot + "/production");
   const auto lease = owner.acquire();
-  require(lease.supportsGifSessions(), owner.diagnostic());
+  require(bool(lease), owner.diagnostic());
   require(read(runtime + "/manifest.json") == read(lease.runtimeDirectory() + "/manifest.json"),
           "protected generation must match the relocated runtime");
   QBuffer source;
@@ -146,27 +146,6 @@ void checkGifSession(const QString& runtime, const QString& fixtures, const QStr
   bounded.decodedBytes = 3;
   const auto limited = session.open(source, bounded, running);
   require(limited.result && limited.result->outcome == Outcome::ResourceLimit, "GIF decoded bytes limit");
-
-  RuntimeOwner legacy(managedRoot + "/legacy");
-  const auto old = legacy.acquire();
-  require(old && !old.supportsGifSessions() && old.supportsSessions(), legacy.diagnostic());
-  GifSession unsupported(old);
-  const auto unavailable = unsupported.open(source, limits, running);
-  require(unavailable.runtime == RuntimeStatus::Unavailable && !unavailable.result, "legacy GIF availability");
-  auto options = DecodeOptions{.limits = limits, .bound = {}};
-  options.limits.metadataBytes = 1024;
-  options.limits.tiffMetadataBytes = 1024;
-  options.limits.metadataRecords = 32;
-  const auto raster = IsolatedClient(old).decode(source, options, running);
-  require(raster.result && raster.result->outcome == Outcome::Success, "legacy raster: " + raster.diagnostic);
-  ReusableSession reusable(old);
-  const auto prepared = reusable.prepare(running);
-  require(prepared.runtime == RuntimeStatus::Success, "legacy reusable preparation: " + prepared.diagnostic);
-  const auto decoded = reusable.sourceTransaction(
-      source, options.limits, running,
-      [&](const Inspection&, SourceTransaction& transaction) { return transaction.decodeSource(options); });
-  require(decoded && decoded.result->outcome == Outcome::Success, "legacy reusable raster: " + decoded.diagnostic);
-  require(reusable.retire().runtime == RuntimeStatus::Success, "legacy reusable cleanup");
 
   checkCancellation(managedRoot + "/pause", source);
 

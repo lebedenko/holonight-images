@@ -154,8 +154,10 @@ ctest --test-dir build/isolated --output-on-failure
 `IsolatedClient::rasterizeSvg` accepts a caller-owned seekable device and a positive
 pixel bound. It renders self-contained SVGs with animation disabled and returns
 logical geometry and owned premultiplied RGBA8 pixels. Callers can lower the 10 MiB
-input ceiling and 256 MiB output ceiling. Bundles without the SVG capability
-report `RuntimeStatus::Unavailable`. See the [isolated SVG design and acceptance commands](docs/sdd/isolated-svg/DESIGN.md).
+input ceiling and 256 MiB output ceiling. `svgSourceTransaction` also lets
+callers choose a render bound after validated inspection or complete without
+rendering. Every runtime bundle requires SVG protocol 2, GIF protocol 1 and
+reusable-session protocol 1. See the [shared isolated SVG contract and acceptance commands](docs/sdd/shared-isolated-svg-preview/DESIGN.md).
 
 The installed [GIF session API](docs/sdd/isolated-gif-session/DESIGN.md) uses
 `GifSession` with a protected runtime generation. It returns sequential

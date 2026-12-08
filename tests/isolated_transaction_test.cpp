@@ -74,6 +74,58 @@ class TransactionHelper : public testing::Test {
     ASSERT_TRUE(process.readAllStandardOutput().isEmpty());
   }
 };
+class SvgHelper : public TransactionHelper {
+ protected:
+  const Request inspect{.operation = Operation::SvgInspect, .options = {.limits = limits, .bound = {}}};
+  const Request render{.operation = Operation::SvgRender, .options = {.limits = limits, .bound = {128, 128}}};
+  const QByteArray document =
+      "<svg xmlns='http://www.w3.org/2000/svg' width='7.5' height='3.5'><rect width='8' height='4' fill='red'/></svg>";
+
+  void send(const Request& request, const QByteArray& bytes = {}) {
+    process.write(frame(requestControl(request, bytes.size())) + bytes);
+    process.waitForBytesWritten();
+  }
+  SvgRenderResult receiveSvg(const Request& request) {
+    const auto length = qFromBigEndian<quint32>(receive(4).constData());
+    const auto record = parseControl(receive(length));
+    return parseReply(record, receive(replyPayloadSize(record, request)), request).svg;
+  }
+};
+
+TEST_F(SvgHelper, CanFinishAfterInspectionWithoutPixels) {
+  send(inspect, document);
+  const auto result = receiveSvg(inspect);
+  EXPECT_EQ(result.inspection.outcome, Outcome::Success);
+  EXPECT_EQ(result.inspection.facts.documentSize, QSizeF(7.5, 3.5));
+  EXPECT_TRUE(result.image.isNull());
+  finish();
+}
+
+TEST_F(SvgHelper, RendersRetainedSourceOnlyOnce) {
+  send(inspect, document);
+  ASSERT_EQ(receiveSvg(inspect).inspection.outcome, Outcome::Success);
+  send(render);
+  const auto rendered = receiveSvg(render);
+  ASSERT_EQ(rendered.image.size(), QSize(128, 60));
+  EXPECT_EQ(rendered.image.pixelColor(0, 0), QColor(Qt::red));
+  send(render);
+  ASSERT_TRUE(process.waitForFinished());
+  EXPECT_NE(process.exitCode(), 0);
+}
+
+TEST_F(SvgHelper, RejectsRenderWithoutInspection) {
+  send(render);
+  ASSERT_TRUE(process.waitForFinished());
+  EXPECT_NE(process.exitCode(), 0);
+}
+
+TEST_F(SvgHelper, RejectsRenderAfterResourceRejection) {
+  send(inspect, "<svg width='24' height='24'><image href='linked.png'/></svg>");
+  EXPECT_EQ(receiveSvg(inspect).inspection.outcome, Outcome::Unsupported);
+  send(render);
+  ASSERT_TRUE(process.waitForFinished());
+  EXPECT_NE(process.exitCode(), 0);
+}
 const Request inspectRequest{
     .operation = Operation::Inspect, .options = {.limits = limits, .bound = {}}, .metadata = true};
 const Request decodeRequest{

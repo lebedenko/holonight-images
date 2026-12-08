@@ -12,7 +12,9 @@ constexpr qint64 controlCeiling = 65536;
 struct ProtocolError : std::runtime_error {
   using std::runtime_error::runtime_error;
 };
-enum class Operation : unsigned char { Inspect, Metadata, Decode, Svg };
+enum class Operation : unsigned char { Inspect, Metadata, Decode, Svg, SvgInspect, SvgRender };
+constexpr int svgProtocol = 2;
+constexpr bool isSvg(Operation operation) { return operation >= Operation::Svg; }
 struct Request {
   Operation operation = Operation::Inspect;
   DecodeOptions options;
@@ -27,7 +29,7 @@ struct Reply {
 QJsonObject requestControl(const Request& request, qint64 bytes);
 Request parseRequest(const QJsonObject& record, qint64& bytes);
 QJsonObject replyControl(Reply& reply, Operation operation, QByteArray& pixels);
-qint64 replyPayloadSize(const QJsonObject& record, const Request& request);
+qint64 replyPayloadSize(const QJsonObject& record, const Request& request, const SvgInspection* inspected = nullptr);
 Reply parseReply(const QJsonObject& record, const QByteArray& pixels, const Request& request);
 qint64 integer(const QJsonObject& record, const char* key, qint64 low, qint64 high);
 QJsonObject parseControl(const QByteArray& bytes);

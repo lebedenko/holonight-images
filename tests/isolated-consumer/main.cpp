@@ -62,21 +62,13 @@ int main(int argc, char** argv) {
       QBuffer svg;
       svg.setData("<svg xmlns='http://www.w3.org/2000/svg' width='1' height='1'/>");
       require(svg.open(QIODevice::ReadOnly), "open protected SVG fixture");
-      for (const auto* name : {"production", "legacy"}) {
-        RuntimeOwner owner(managed + "/" + name);
-        const auto lease = owner.acquire();
-        require(bool(lease), "protected SVG generation unavailable");
-        const auto reply = IsolatedClient(lease).rasterizeSvg(svg, {.bound = {2, 2}}, running);
-        if (QByteArray(name) == "legacy") {
-          require(reply.runtime == RuntimeStatus::Unavailable && !reply.result &&
-                      reply.diagnostic.contains("runtime does not support SVG rasterization"),
-                  "legacy SVG lease launched");
-        } else {
-          require(reply.runtime == RuntimeStatus::Success && reply.result &&
-                      reply.result->inspection.outcome == Outcome::Success && reply.result->image.size() == QSize(2, 2),
-                  "protected SVG render failed");
-        }
-      }
+      RuntimeOwner owner(managed + "/production");
+      const auto lease = owner.acquire();
+      require(bool(lease), "protected SVG generation unavailable");
+      const auto reply = IsolatedClient(lease).rasterizeSvg(svg, {.bound = {2, 2}}, running);
+      require(reply.runtime == RuntimeStatus::Success && reply.result &&
+                  reply.result->inspection.outcome == Outcome::Success && reply.result->image.size() == QSize(2, 2),
+              "protected SVG render failed");
     }
     IsolatedClient client(arguments[1]);
     qint64 total = 0;

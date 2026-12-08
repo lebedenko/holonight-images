@@ -206,7 +206,7 @@ class Execution::State {
   }
   // Keep scope ownership, limits and trusted gate release in security order.
   // NOLINTNEXTLINE(readability-function-cognitive-complexity)
-  void launch(bool svg) {
+  void launch() {
     QStringList binds;
     try {
       if (!held && QFileInfo::exists(runtime + "/current")) {
@@ -216,19 +216,14 @@ class Execution::State {
           throw ProtocolError(owner.diagnostic().toStdString());
         }
       }
-      bool supportsSvg = false;
       if (held) {
         if (!GenerationAccess::launchAllowed(held)) {
           throw ProtocolError("owner disabled after cleanup failure");
         }
         resolved = held.runtimeDirectory();
         binds = GenerationAccess::binds(held);
-        supportsSvg = GenerationAccess::supportsSvg(held);
       } else {
-        binds = verifyRuntime(runtime, &supportsSvg);
-      }
-      if (svg && !supportsSvg) {
-        throw ProtocolError("runtime does not support SVG rasterization");
+        binds = verifyRuntime(runtime);
       }
     } catch (const std::exception& e) {
       throw Failure{.status = RuntimeStatus::Unavailable, .message = QString::fromUtf8(e.what())};
@@ -349,7 +344,8 @@ class Execution::State {
   }
   // Keep wire sequencing and completion validation in transaction order.
   // NOLINTNEXTLINE(readability-function-cognitive-complexity)
-  void transact(const Request& request, const QByteArray& input, const TransactionCoordinator& coordinate) {
+  void transact(const Request& request, const QByteArray& input, const TransactionCoordinator& coordinate,
+                const SvgSourceCoordinator& coordinateSvg) {
     int sequence = 0;
     dispatched = false;
     if (held && !GenerationAccess::launchAllowed(held)) {
@@ -367,16 +363,17 @@ class Execution::State {
     int candidates = 0;
     bool sourceDecoded = false;
     std::exception_ptr transactionFailure;
-    if (request.operation == Operation::Svg && (session || coordinate)) {
+    if (isSvg(request.operation) && (session || coordinate)) {
       throw ProtocolError("SVG rasterization requires one-shot execution");
     }
-    auto exchange = [&](const Request& command, const QByteArray& data, bool retained) {
+    auto exchange = [&](const Request& command, const QByteArray& data, bool retained,
+                        const SvgInspection* inspected = nullptr) {
       try {
         if (transactionFailure) {
           std::rethrow_exception(transactionFailure);
         }
         check();
-        if (sequence > 0 &&
+        if (!coordinateSvg && sequence > 0 &&
             (command.operation != Operation::Decode || sourceDecoded || (!retained && ++candidates > 4))) {
           throw ProtocolError("invalid transaction command sequence");
         }
@@ -408,7 +405,7 @@ class Execution::State {
           integer(control, "sessionVersion", 1, 1);
           integer(control, "transactionId", transaction_id, transaction_id);
         }
-        const auto bytes = replyPayloadSize(control, command);
+        const auto bytes = replyPayloadSize(control, command, inspected);
         auto reply = parseReply(control, receive(bytes), command);
         check();
         ++sequence;
@@ -420,13 +417,28 @@ class Execution::State {
     };
     auto reply = exchange(request, input, false);
     if (coordinate) {
-      auto selected = coordinate(reply.inspection, exchange);
+      auto selected = coordinate(reply.inspection, [&](const Request& command, const QByteArray& data, bool retained) {
+        return exchange(command, data, retained);
+      });
       if (transactionFailure) {
         std::rethrow_exception(transactionFailure);
       }
       check();
       selected.inspection = reply.inspection;
       reply.decoded = std::move(selected);
+    }
+    if (coordinateSvg && reply.svg.inspection.outcome == Outcome::Success) {
+      const auto bound = coordinateSvg(reply.svg.inspection);
+      check();
+      if (bound) {
+        if (bound->isEmpty()) {
+          throw ProtocolError("invalid SVG transaction render bound");
+        }
+        auto render = request;
+        render.operation = Operation::SvgRender;
+        render.options.bound = *bound;
+        reply = exchange(render, {}, false, &reply.svg.inspection);
+      }
     }
     check();  // Sample the final peak while the helper is still waiting for acknowledgement.
     result.operation = elapsed.elapsed() - operationStart;
@@ -540,7 +552,7 @@ Execution& Execution::operator=(Execution&& other) noexcept {
 void Execution::setTransactionStartedCallback(std::function<void()> callback) {
   state_->transaction_started = std::move(callback);
 }
-TransportResult Execution::prepare(const std::atomic_bool& cancelled, bool reusable, bool gif, bool svg) {
+TransportResult Execution::prepare(const std::atomic_bool& cancelled, bool reusable, bool gif) {
   if (state_->prepared || state_->retired) {
     return {.status = RuntimeStatus::Unavailable, .reply = {}, .diagnostic = "execution already prepared or retired"};
   }
@@ -548,14 +560,10 @@ TransportResult Execution::prepare(const std::atomic_bool& cancelled, bool reusa
   state_->session = reusable;
   state_->gif = gif;
   state_->attempt([&] {
-    if (reusable && (!state_->held || !state_->held.supportsSessions())) {
-      throw Failure{.status = RuntimeStatus::Unavailable,
-                    .message = "reusable execution requires a session-capable generation lease"};
+    if ((reusable || gif) && !state_->held) {
+      throw Failure{.status = RuntimeStatus::Unavailable, .message = "session requires a protected generation lease"};
     }
-    if (gif && !state_->held.supportsGifSessions()) {
-      throw Failure{.status = RuntimeStatus::Unavailable, .message = "generation does not support GIF sessions"};
-    }
-    state_->launch(svg);
+    state_->launch();
   });
   if (state_->result.status != RuntimeStatus::Success) {
     state_->retire();
@@ -564,7 +572,8 @@ TransportResult Execution::prepare(const std::atomic_bool& cancelled, bool reusa
   return state_->result;
 }
 TransportResult Execution::transaction(const Request& request, const QByteArray& input,
-                                       const std::atomic_bool& cancelled, const TransactionCoordinator& coordinate) {
+                                       const std::atomic_bool& cancelled, const TransactionCoordinator& coordinate,
+                                       const SvgSourceCoordinator& coordinateSvg) {
   state_->result.reply.reset();
   state_->result.diagnostic.clear();
   state_->cancelled = &cancelled;
@@ -579,7 +588,7 @@ TransportResult Execution::transaction(const Request& request, const QByteArray&
     }
   } else {
     state_->active = true;
-    state_->attempt([&] { state_->transact(request, input, coordinate); });
+    state_->attempt([&] { state_->transact(request, input, coordinate, coordinateSvg); });
     state_->active = false;
     if (!state_->session || (state_->result.status != RuntimeStatus::Success &&
                              (state_->result.status != RuntimeStatus::Cancelled || state_->dispatched))) {
@@ -674,12 +683,12 @@ qint64 Execution::idleMemory() const {
 }
 TransportResult dispatch(const QString& runtime, const Request& request, const QByteArray& input,
                          const std::atomic_bool& cancelled, const TransactionCoordinator& coordinate,
-                         const GenerationLease& generation) {
+                         const GenerationLease& generation, const SvgSourceCoordinator& coordinateSvg) {
   Execution execution(runtime, generation);
-  auto prepared = execution.prepare(cancelled, false, false, request.operation == Operation::Svg);
+  auto prepared = execution.prepare(cancelled, false);
   if (prepared.status != RuntimeStatus::Success) {
     return prepared;
   }
-  return execution.transaction(request, input, cancelled, coordinate);
+  return execution.transaction(request, input, cancelled, coordinate, coordinateSvg);
 }
 }  // namespace HolonightImages::Isolation

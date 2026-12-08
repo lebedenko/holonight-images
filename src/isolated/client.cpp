@@ -13,7 +13,8 @@ template <typename T, typename Select>
 IsolatedResult<T> run(const QString& runtime, QIODevice& source, const Isolation::Request& request,
                       const std::atomic_bool& cancelled, Select select,
                       const Isolation::TransactionCoordinator& coordinate = {}, const GenerationLease& generation = {},
-                      Isolation::Execution* session = nullptr, bool* completed = nullptr) {
+                      Isolation::Execution* session = nullptr, bool* completed = nullptr,
+                      const SvgSourceCoordinator& coordinateSvg = {}) {
   QElapsedTimer clock;
   clock.start();
   IsolatedResult<T> result;
@@ -35,8 +36,9 @@ IsolatedResult<T> run(const QString& runtime, QIODevice& source, const Isolation
     return result;
   }
   if constexpr (std::is_same_v<T, SvgRenderResult>) {
-    if (request.options.bound.isEmpty() || limits.inputBytes <= 0 || limits.inputBytes > Isolation::svgInputCeiling ||
-        limits.decodedBytes <= 0 || limits.decodedBytes > Isolation::byteCeiling) {
+    if ((request.operation == Isolation::Operation::Svg && request.options.bound.isEmpty()) || limits.inputBytes <= 0 ||
+        limits.inputBytes > Isolation::svgInputCeiling || limits.decodedBytes <= 0 ||
+        limits.decodedBytes > Isolation::byteCeiling) {
       return local(Outcome::ResourceLimit);
     }
   } else if (!valid(limits) || limits.inputBytes > Isolation::byteCeiling ||
@@ -63,9 +65,9 @@ IsolatedResult<T> run(const QString& runtime, QIODevice& source, const Isolation
   if (wireRequest.options.bound.isEmpty()) {
     wireRequest.options.bound = {};
   }
-  auto transport = session
-                       ? session->transaction(wireRequest, captured.bytes, cancelled, coordinate)
-                       : Isolation::dispatch(runtime, wireRequest, captured.bytes, cancelled, coordinate, generation);
+  auto transport = session ? session->transaction(wireRequest, captured.bytes, cancelled, coordinate)
+                           : Isolation::dispatch(runtime, wireRequest, captured.bytes, cancelled, coordinate,
+                                                 generation, coordinateSvg);
   if (completed) {
     *completed = session && transport.status == RuntimeStatus::Success && transport.reply.has_value();
   }
@@ -157,12 +159,25 @@ IsolatedResult<DecodeResult> IsolatedClient::decode(QIODevice& source, const Dec
 }
 IsolatedResult<SvgRenderResult> IsolatedClient::rasterizeSvg(QIODevice& source, const IsolatedSvgRenderOptions& options,
                                                              const std::atomic_bool& cancelled) const {
+  Limits limits{};
+  limits.inputBytes = options.inputBytes;
+  limits.decodedBytes = options.outputBytes;
   return run<SvgRenderResult>(
       runtimeDirectory_, source,
-      {.operation = Isolation::Operation::Svg,
-       .options = {.limits = {.inputBytes = options.inputBytes, .decodedBytes = options.outputBytes},
-                   .bound = options.bound}},
-      cancelled, [](Isolation::Reply reply) { return std::move(reply.svg); }, {}, generation_);
+      {.operation = Isolation::Operation::Svg, .options = {.limits = limits, .bound = options.bound}}, cancelled,
+      [](Isolation::Reply reply) { return std::move(reply.svg); }, {}, generation_);
+}
+IsolatedResult<SvgRenderResult> IsolatedClient::svgSourceTransaction(QIODevice& source, qint64 inputBytes,
+                                                                     qint64 outputBytes,
+                                                                     const std::atomic_bool& cancelled,
+                                                                     const SvgSourceCoordinator& coordinate) const {
+  Limits limits{};
+  limits.inputBytes = inputBytes;
+  limits.decodedBytes = outputBytes;
+  return run<SvgRenderResult>(
+      runtimeDirectory_, source,
+      {.operation = Isolation::Operation::SvgInspect, .options = {.limits = limits, .bound = {}}}, cancelled,
+      [](Isolation::Reply reply) { return std::move(reply.svg); }, {}, generation_, nullptr, nullptr, coordinate);
 }
 DecodeResult SourceTransaction::decodeCachedPng(QIODevice& candidate, const DecodeOptions& options) {
   return exchange_(&candidate, options);

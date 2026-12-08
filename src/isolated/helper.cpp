@@ -1,14 +1,14 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
+#include "../svg_p.h"
+#include "gif-worker.h"
 #include "protocol.h"
 #include "verification.h"
-#ifdef HN_GIF_SESSION
-#include "gif-worker.h"
-#endif
 
 #include <QBuffer>
 #include <QCoreApplication>
 #include <QFile>
 #include <QImageReader>
+#include <QSvgRenderer>
 #include <QtEndian>
 
 #include <cstdio>
@@ -56,13 +56,9 @@ Reply execute(const Request& request, QByteArray& bytes, bool cachedPng) {
   const std::atomic_bool cancelled{false};
   Reply reply;
   if (request.operation == Operation::Svg) {
-#ifndef HN_SVG_OPERATION
-    throw ProtocolError("SVG operation unavailable");
-#else
     reply.svg = HolonightImages::rasterizeSvg(
         bytes, {.bound = request.options.bound, .outputBytes = request.options.limits.decodedBytes}, cancelled);
     return reply;
-#endif
   }
   // Sniff and reject formats outside this milestone before invoking the provider.
   const auto format = canonicalFormat(QImageReader::imageFormat(&device));
@@ -82,10 +78,37 @@ Reply execute(const Request& request, QByteArray& bytes, bool cachedPng) {
   }
   return reply;
 }
+class SvgTransaction {
+ public:
+  SvgRenderResult execute(const Request& request, const QByteArray& bytes, int sequence, bool session) {
+    if (!session && sequence == 0 && request.operation == Operation::SvgInspect) {
+      renderer_ = std::make_unique<QSvgRenderer>();
+      limits_ = request.options.limits;
+      inspection_ = prepareSvg(*renderer_, bytes, cancelled_, SvgAnimation::Disabled);
+      return {.inspection = inspection_, .image = {}};
+    }
+    if (session || sequence != 1 || request.operation != Operation::SvgRender || !renderer_ ||
+        inspection_.outcome != Outcome::Success || request.options.limits.inputBytes != limits_.inputBytes ||
+        request.options.limits.decodedBytes != limits_.decodedBytes) {
+      throw ProtocolError("invalid SVG transaction command sequence");
+    }
+    return renderPreparedSvg(*renderer_, inspection_,
+                             {.bound = request.options.bound, .outputBytes = limits_.decodedBytes}, cancelled_);
+  }
+
+  [[nodiscard]] bool inspecting() const { return renderer_ != nullptr; }
+
+ private:
+  const std::atomic_bool cancelled_{false};
+  std::unique_ptr<QSvgRenderer> renderer_;
+  SvgInspection inspection_;
+  Limits limits_;
+};
 // Scope all transaction resources together; acknowledgement follows its destruction.
 // NOLINTNEXTLINE(readability-function-cognitive-complexity)
 int serve(QFile& input, QFile& output, bool session = false, int transaction_id = 0) {
   QByteArray retainedBytes;
+  SvgTransaction svg;
   bool transaction = false;
   bool sourceDecoded = false;
   int sequence = 0;
@@ -127,7 +150,12 @@ int serve(QFile& input, QFile& output, bool session = false, int transaction_id 
     if (transaction && sequence == 0) {
       retainedBytes = bytes;
     }
-    auto reply = execute(request, bytes, transaction && sequence > 0 && !retained);
+    Reply reply;
+    if (svg.inspecting() || request.operation == Operation::SvgInspect || request.operation == Operation::SvgRender) {
+      reply.svg = svg.execute(request, bytes, sequence, session || transaction);
+    } else {
+      reply = execute(request, bytes, transaction && sequence > 0 && !retained);
+    }
     QByteArray pixels;
     auto control = replyControl(reply, request.operation, pixels);
     if (transaction) {
@@ -146,7 +174,7 @@ int serve(QFile& input, QFile& output, bool session = false, int transaction_id 
     if (!session && prefix == "A") {
       return 0;
     }
-    if (!transaction) {
+    if (!transaction && !svg.inspecting()) {
       return 78;
     }
     ++sequence;
@@ -169,18 +197,14 @@ int main(int argc, char** argv) {
     return 71;
   }
   QCoreApplication app(argc, argv);
-#ifdef HN_GIF_SESSION
   if (argc == 2 && QByteArray(arguments[1]) == "--gif-protocol-version") {
     std::fputs("1\n", stdout);
     return 0;
   }
-#endif
-#ifdef HN_SVG_OPERATION
   if (argc == 2 && QByteArray(arguments[1]) == "--svg-protocol-version") {
-    std::fputs("1\n", stdout);
+    std::printf("%d\n", svgProtocol);
     return 0;
   }
-#endif
   if (argc == 2 && QByteArray(arguments[1]) == "--session-protocol-version") {
     std::fputs("1\n", stdout);
     return 0;
@@ -209,11 +233,9 @@ int main(int argc, char** argv) {
     if (output.write("R", 1) != 1 || !output.flush()) {
       return 76;
     }
-#ifdef HN_GIF_SESSION
     if (argc == 2 && QByteArray(arguments[1]) == "--gif") {
       return serveGif(input, output, readExact);
     }
-#endif
     const bool session = argc == 2 && QByteArray(arguments[1]) == "--session";
     if (!session) {
       return serve(input, output);

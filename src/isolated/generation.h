@@ -7,7 +7,6 @@ namespace HolonightImages {
 struct GenerationAccess {
   static bool launchAllowed(const GenerationLease& lease);
   static void disable(const GenerationLease& lease);
-  static bool supportsSvg(const GenerationLease& lease);
   static QStringList binds(const GenerationLease& lease);
 };
 }  // namespace HolonightImages

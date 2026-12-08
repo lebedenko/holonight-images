@@ -76,9 +76,6 @@ struct GenerationLease::State {
   int descriptor = -1;
   QString directory;
   QStringList binds;
-  bool sessions = false;
-  bool gif_sessions = false;
-  bool svg = false;
   std::shared_ptr<std::atomic_bool> disabled;
   ~State() {
     if (descriptor >= 0) {
@@ -94,15 +91,12 @@ struct RuntimeOwner::State {
   std::shared_ptr<std::atomic_bool> disabled = std::make_shared<std::atomic_bool>(false);
 };
 QString GenerationLease::runtimeDirectory() const { return state_ ? state_->directory : QString{}; }
-bool GenerationAccess::supportsSvg(const GenerationLease& lease) { return lease && lease.state_->svg; }
 bool GenerationAccess::launchAllowed(const GenerationLease& lease) { return lease && !lease.state_->disabled->load(); }
 void GenerationAccess::disable(const GenerationLease& lease) {
   if (lease) {
     lease.state_->disabled->store(true);
   }
 }
-bool GenerationLease::supportsSessions() const { return state_ && state_->sessions; }
-bool GenerationLease::supportsGifSessions() const { return state_ && state_->gif_sessions; }
 QStringList GenerationAccess::binds(const GenerationLease& lease) {
   if (!lease) {
     throw Isolation::ProtocolError("no validated generation lease");
@@ -155,17 +149,13 @@ bool RuntimeOwner::refresh() {
     }
     const auto directory = state_->directory + "/generations/" + QString::fromLatin1(name);
     Isolation::verifyProtectedRuntime(directory);
-    bool svg = false;
-    auto binds = Isolation::verifyRuntime(directory, &svg);
+    auto binds = Isolation::verifyRuntime(directory);
     QFile manifest(directory + "/manifest.json");
     if (!manifest.open(QIODevice::ReadOnly)) {
       throw Isolation::ProtocolError("generation manifest unavailable");
     }
     // This domain separator is part of the validation policy, shared with installation.
     const auto manifestBytes = manifest.readAll();
-    const auto record = Isolation::parseControl(manifestBytes);
-    const bool sessions =
-        record.contains("sessionProtocol") && Isolation::integer(record, "sessionProtocol", 0, 1) == 1;
     const auto digest =
         QCryptographicHash::hash(QByteArray("holonight-images-policy-1\n") + manifestBytes, QCryptographicHash::Sha256)
             .toHex();
@@ -181,9 +171,6 @@ bool RuntimeOwner::refresh() {
     }
     GenerationLease lease;
     lease.state_ = std::make_shared<GenerationLease::State>();
-    lease.state_->sessions = sessions;
-    lease.state_->svg = svg;
-    lease.state_->gif_sessions = record.contains("gifProtocol") && Isolation::integer(record, "gifProtocol", 0, 1) == 1;
     lease.state_->disabled = state_->disabled;
     lease.state_->directory = directory;
     lease.state_->binds = std::move(binds);

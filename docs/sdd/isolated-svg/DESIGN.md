@@ -1,5 +1,9 @@
 # Installed isolated static SVG rendering
 
+The [shared isolated SVG preview design](../shared-isolated-svg-preview/DESIGN.md)
+supersedes this initial wire and bundle contract. The original qualification
+and evidence below are retained for reference.
+
 `HolonightImages::IsolatedClient::rasterizeSvg` captures a caller-owned, open
 seekable device from offset zero and sends the bytes to a fresh helper. The
 required positive pixel bound allows enlargement. The input and output ceilings

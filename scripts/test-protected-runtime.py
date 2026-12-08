@@ -30,7 +30,8 @@ def exercise(helper):
                      'usr/lib/qt6/plugins/imageformats/libqgif.so',
                      'usr/lib/qt6/plugins/imageformats/libqjpeg.so',
                      'usr/lib/qt6/plugins/imageformats/libqtiff.so',
-                     'usr/lib/qt6/plugins/imageformats/libqwebp.so'):
+                     'usr/lib/qt6/plugins/imageformats/libqwebp.so',
+                     'usr/lib/libQt6Svg.so.6', 'usr/lib/libgif.so.7'):
             target = runtime / name
             target.parent.mkdir(parents=True, exist_ok=True)
             target.write_bytes(b'fixture')
@@ -38,7 +39,7 @@ def exercise(helper):
             files.append(dict(path=name, mode=0o644, size=7,
                               sha256=hashlib.sha256(b'fixture').hexdigest()))
         manifest = runtime / 'manifest.json'
-        manifest.write_text(json.dumps(dict(version=1, files=files)))
+        manifest.write_text(json.dumps(dict(version=1, sessionProtocol=1, gifProtocol=1, svgProtocol=2, files=files)))
         manifest.chmod(0o644)
 
         def verify(accepted):

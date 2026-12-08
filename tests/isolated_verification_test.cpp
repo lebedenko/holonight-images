@@ -35,12 +35,13 @@ class RuntimeVerification : public testing::Test {
         {"size", bytes.size()},
         {"sha256", QString::fromLatin1(QCryptographicHash::hash(bytes, QCryptographicHash::Sha256).toHex())}});
   }
-  void manifest(bool svg = false) {
+  void manifest(const char* omitted = nullptr, int svg = svgProtocol) {
     QFile file(directory.path() + "/manifest.json");
     ASSERT_TRUE(file.open(QIODevice::WriteOnly));
-    QJsonObject record{{"version", 1}, {"files", files}};
-    if (svg) {
-      record["svgProtocol"] = 1;
+    QJsonObject record{
+        {"version", 1}, {"files", files}, {"sessionProtocol", 1}, {"gifProtocol", 1}, {"svgProtocol", svg}};
+    if (omitted) {
+      record.remove(omitted);
     }
     const auto bytes = QJsonDocument(record).toJson();
     ASSERT_EQ(file.write(bytes), bytes.size());
@@ -52,7 +53,7 @@ class RuntimeVerification : public testing::Test {
     for (const auto* path :
          {"usr/libexec/holonight-images-helper", "usr/lib/qt6/plugins/imageformats/libqgif.so",
           "usr/lib/qt6/plugins/imageformats/libqjpeg.so", "usr/lib/qt6/plugins/imageformats/libqtiff.so",
-          "usr/lib/qt6/plugins/imageformats/libqwebp.so"}) {
+          "usr/lib/qt6/plugins/imageformats/libqwebp.so", "usr/lib/libQt6Svg.so.6", "usr/lib/libgif.so.7"}) {
       add(path);
     }
     manifest();
@@ -86,16 +87,28 @@ TEST_F(RuntimeVerification, CountsManifestTowardByteLimitBeforeHashingPayload) {
     EXPECT_STREQ(error.what(), "runtime aggregate byte limit");
   }
 }
-TEST_F(RuntimeVerification, SvgCapabilityRequiresBundledQtSvg) {
-  bool svg = true;
-  EXPECT_NO_THROW(verifyRuntime(directory.path(), &svg));
-  EXPECT_FALSE(svg);
-  manifest(true);
-  EXPECT_THROW(verifyRuntime(directory.path(), &svg), ProtocolError);
-  add("usr/lib/libQt6Svg.so.6");
-  manifest(true);
-  EXPECT_NO_THROW(verifyRuntime(directory.path(), &svg));
-  EXPECT_TRUE(svg);
+TEST_F(RuntimeVerification, RejectsIncompleteOrOldProtocolManifest) {
+  for (const auto* capability : {"sessionProtocol", "gifProtocol", "svgProtocol"}) {
+    manifest(capability);
+    EXPECT_THROW(verifyRuntime(directory.path()), ProtocolError) << capability;
+  }
+  manifest(nullptr, 1);
+  EXPECT_THROW(verifyRuntime(directory.path()), ProtocolError);
+}
+
+TEST_F(RuntimeVerification, RequiresInventoriedSvgAndGifLibraries) {
+  for (const auto* library : {"libQt6Svg.so.6", "libgif.so.7"}) {
+    const auto original = files;
+    for (qsizetype index = 0; index < files.size(); ++index) {
+      if (files[index].toObject()["path"].toString().endsWith(QLatin1String(library))) {
+        files.removeAt(index);
+        break;
+      }
+    }
+    manifest();
+    EXPECT_THROW(verifyRuntime(directory.path()), ProtocolError) << library;
+    files = original;
+  }
 }
 TEST_F(RuntimeVerification, MutableDevelopmentPrefixIsNotProtected) {
   EXPECT_NO_THROW(verifyRuntime(directory.path()));

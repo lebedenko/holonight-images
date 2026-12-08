@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "../src/isolated/generation.h"
+#include "../src/isolated/protocol.h"
 
 #include <QCryptographicHash>
 #include <QDir>
@@ -45,21 +46,25 @@ class ProtectedGeneration : public testing::Test {
   QString base;
   QByteArray first;
   // NOLINTEND(cppcoreguidelines-non-private-member-variables-in-classes)
-  QByteArray create(const QByteArray& content, int protocol = -1) {
+  QByteArray create(const QByteArray& content, const char* omitted = nullptr) {
     QJsonArray inventory;
     for (const auto* path :
          {"usr/libexec/holonight-images-helper", "usr/lib/qt6/plugins/imageformats/libqgif.so",
           "usr/lib/qt6/plugins/imageformats/libqjpeg.so", "usr/lib/qt6/plugins/imageformats/libqtiff.so",
-          "usr/lib/qt6/plugins/imageformats/libqwebp.so"}) {
+          "usr/lib/qt6/plugins/imageformats/libqwebp.so", "usr/lib/libQt6Svg.so.6", "usr/lib/libgif.so.7"}) {
       inventory.append(QJsonObject{
           {"path", path},
           {"mode", 0644},
           {"size", content.size()},
           {"sha256", QString::fromLatin1(QCryptographicHash::hash(content, QCryptographicHash::Sha256).toHex())}});
     }
-    QJsonObject record{{"version", 1}, {"files", inventory}};
-    if (protocol >= 0) {
-      record["sessionProtocol"] = protocol;
+    QJsonObject record{{"version", 1},
+                       {"files", inventory},
+                       {"sessionProtocol", 1},
+                       {"gifProtocol", 1},
+                       {"svgProtocol", Isolation::svgProtocol}};
+    if (omitted) {
+      record.remove(omitted);
     }
     const auto manifest = QJsonDocument(record).toJson();
     const auto name =
@@ -169,17 +174,13 @@ TEST_F(ProtectedGeneration, CleanupFailureDisablesOwnerPermanentlyAcrossRefresh)
   EXPECT_FALSE(owner.refresh());
   EXPECT_FALSE(owner.acquire());
 }
-TEST_F(ProtectedGeneration, LegacyAndSessionCapabilitiesAreValidatedPerSelection) {
+TEST_F(ProtectedGeneration, RejectsEachMissingProtocolBeforeAcquisition) {
   RuntimeOwner owner(base);
   ASSERT_TRUE(owner.acquire());
-  EXPECT_FALSE(owner.acquire().supportsSessions());
-  const auto modern = create("modern", 1);
-  select(modern);
-  ASSERT_TRUE(owner.refresh()) << owner.diagnostic().toStdString();
-  EXPECT_TRUE(owner.acquire().supportsSessions());
-  const auto invalid = create("future", 2);
-  select(invalid);
-  EXPECT_FALSE(owner.refresh());
-  EXPECT_FALSE(owner.acquire());
+  for (const auto* capability : {"sessionProtocol", "gifProtocol", "svgProtocol"}) {
+    select(create("incomplete", capability));
+    EXPECT_FALSE(owner.refresh()) << capability;
+    EXPECT_FALSE(owner.acquire());
+  }
 }
 }  // namespace

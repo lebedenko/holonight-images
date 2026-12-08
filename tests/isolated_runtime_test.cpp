@@ -77,6 +77,22 @@ void checkSvgFaults(const IsolatedClient& fault) {
     require(diagnostic["cleanup"].toObject()["verified"].toBool(), "missing SVG fault cleanup proof");
     std::println("{}: {}", mode, result.diagnostic.toStdString());
   }
+  for (const auto* mode : {"svg-inspection-geometry", "svg-inspection-pixels", "svg-render-geometry"}) {
+    QBuffer source;
+    source.setData(mode);
+    source.open(QIODevice::ReadOnly);
+    int coordinated = 0;
+    const auto result = fault.svgSourceTransaction(source, 1024, 1024, cancelled, [&](const SvgInspection&) {
+      ++coordinated;
+      return QSize(1, 1);
+    });
+    const bool inspected = QByteArray(mode) == "svg-render-geometry";
+    require(result.runtime == RuntimeStatus::ProtocolFailure && !result.result && coordinated == (inspected ? 1 : 0),
+            "malformed SVG transaction reply was accepted");
+    const auto diagnostic = QJsonDocument::fromJson(result.diagnostic.toUtf8()).object();
+    require(diagnostic["cleanup"].toObject()["verified"].toBool(), "missing SVG transaction fault cleanup proof");
+    std::println("{}: {}", mode, result.diagnostic.toStdString());
+  }
   {
     QString group;
     std::jthread cancel([&](std::stop_token stop) {

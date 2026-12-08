@@ -33,15 +33,13 @@ def main():
     bundles = [(build / 'holonight-images-helper', 'production'),
                (build / 'tests/isolated-fault-helper', 'fault')]
     if args.protected_gif:
-        bundles.extend([(build / 'isolated-gif-pause-helper', 'gif-pause'),
-                        (build / 'isolated-legacy-helper', 'legacy')])
+        bundles.append((build / 'isolated-gif-pause-helper', 'gif-pause'))
     for helper, name in bundles:
         run(sys.executable, ROOT / 'scripts/prepare-isolated-runtime.py', '--helper', helper,
             '--plugins', '/usr/lib/qt6/plugins', '--output', evidence / name)
     run('cmake', '-S', ROOT, '-B', build,
         '-DHOLONIGHT_IMAGES_RUNTIME_BUNDLE=' + str(evidence / 'production'),
         '-DHOLONIGHT_IMAGES_FAULT_RUNTIME=' + str(evidence / 'fault'),
-        '-DHOLONIGHT_IMAGES_LEGACY_RUNTIME=' + (str(evidence / 'legacy') if args.protected_gif else ''),
         '-DHOLONIGHT_IMAGES_GIF_PAUSE_RUNTIME=' + (str(evidence / 'gif-pause') if args.protected_gif else ''))
     try:
         run('ctest', '--test-dir', build, '--output-on-failure', '--output-log', evidence / 'ctest.log')

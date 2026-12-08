@@ -31,7 +31,7 @@ if(HOLONIGHT_IMAGES_ISOLATED)
   target_link_libraries(isolated-transaction-test PRIVATE HolonightImages::Isolated GTest::gtest)
   target_compile_definitions(isolated-transaction-test PRIVATE HELPER_PATH="$<TARGET_FILE:holonight-images-helper>")
   add_dependencies(isolated-transaction-test holonight-images-helper)
-  add_test(NAME isolated-transaction COMMAND isolated-transaction-test --gtest_filter=TransactionHelper.*:SessionHelper.*)
+  add_test(NAME isolated-transaction COMMAND isolated-transaction-test --gtest_filter=TransactionHelper.*:SessionHelper.*:SvgHelper.*)
   add_executable(isolated-cleanup-test isolated_cleanup_test.cpp)
   target_link_libraries(isolated-cleanup-test PRIVATE HolonightImages::Isolated GTest::gtest_main)
   add_test(NAME isolated-cleanup COMMAND isolated-cleanup-test)
@@ -41,14 +41,13 @@ if(HOLONIGHT_IMAGES_ISOLATED)
   add_executable(isolated-protocol-test isolated_protocol_test.cpp)
   target_link_libraries(isolated-protocol-test PRIVATE HolonightImages::Isolated GTest::gtest_main)
   add_test(NAME isolated-protocol COMMAND isolated-protocol-test)
-  set(HOLONIGHT_IMAGES_LEGACY_RUNTIME "" CACHE PATH "Test-only older raster runtime without GIF mode")
   set(HOLONIGHT_IMAGES_GIF_PAUSE_RUNTIME "" CACHE PATH "Test-only GIF scanline pause runtime for protected acceptance")
   if(HOLONIGHT_IMAGES_RUNTIME_BUNDLE)
     add_test(NAME isolated-installed-package COMMAND ${CMAKE_COMMAND}
       -DSOURCE_DIR=${CMAKE_CURRENT_SOURCE_DIR}/isolated-consumer
       -DPROVIDER_BUILD=${PROJECT_BINARY_DIR} -DTEST_ROOT=${CMAKE_CURRENT_BINARY_DIR}/isolated-package-test
       -DFIXTURES=${CMAKE_CURRENT_BINARY_DIR}/fixtures -DRUN_RUNTIME=${HOLONIGHT_IMAGES_RUNTIME_TESTING}
-      -DGIF_PAUSE_RUNTIME=${HOLONIGHT_IMAGES_GIF_PAUSE_RUNTIME} -DLEGACY_RUNTIME=${HOLONIGHT_IMAGES_LEGACY_RUNTIME}
+      -DGIF_PAUSE_RUNTIME=${HOLONIGHT_IMAGES_GIF_PAUSE_RUNTIME}
       -DPYTHON=${Python3_EXECUTABLE}
       -P ${CMAKE_CURRENT_SOURCE_DIR}/isolated-package-test.cmake)
   endif()
@@ -56,9 +55,12 @@ endif()
 if(HOLONIGHT_IMAGES_ISOLATED)
   add_executable(isolated-startup-fault-helper isolated_fault_helper.cpp ../src/isolated/protocol.cpp)
   target_compile_definitions(isolated-startup-fault-helper PRIVATE HN_TEST_STARTUP_TIMEOUT)
-  target_link_libraries(isolated-startup-fault-helper PRIVATE HolonightImages::Images)
+  # Fault fixtures must pass the same runtime inventory check as production.
+  target_link_libraries(isolated-startup-fault-helper PRIVATE HolonightImages::Images
+    "-Wl,--no-as-needed" Qt6::Svg GIF::GIF "-Wl,--as-needed")
   add_executable(isolated-fault-helper isolated_fault_helper.cpp ../src/isolated/protocol.cpp)
-  target_link_libraries(isolated-fault-helper PRIVATE HolonightImages::Images)
+  target_link_libraries(isolated-fault-helper PRIVATE HolonightImages::Images
+    "-Wl,--no-as-needed" Qt6::Svg GIF::GIF "-Wl,--as-needed")
   add_executable(isolated-runtime-test isolated_runtime_test.cpp)
   target_link_libraries(isolated-runtime-test PRIVATE HolonightImages::Isolated)
   set(HOLONIGHT_IMAGES_FAULT_RUNTIME "" CACHE PATH "Explicitly prepared test-only fault runtime")

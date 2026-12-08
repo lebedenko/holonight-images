@@ -57,8 +57,8 @@ IsolatedResult<GifInfo> GifSession::open(QIODevice& source, const Limits& limits
   if (closed.runtime == RuntimeStatus::CleanupFailure) {
     return gifResult<GifInfo>({.status = closed.runtime, .reply = {}, .diagnostic = closed.diagnostic});
   }
-  if (!state_->generation.supportsGifSessions()) {
-    return gifResult<GifInfo>({.reply = {}, .diagnostic = "generation does not support GIF sessions"});
+  if (!state_->generation) {
+    return gifResult<GifInfo>({.reply = {}, .diagnostic = "GIF session requires a protected generation lease"});
   }
   if (limits.inputBytes <= 0 || limits.sourcePixels <= 0 || limits.sourceExtent <= 0 || limits.decodedBytes <= 0) {
     return gifResult<GifInfo>({.status = RuntimeStatus::Success, .reply = {}, .diagnostic = {}},

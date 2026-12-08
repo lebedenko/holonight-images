@@ -195,6 +195,39 @@ int svgFault(const QByteArray& mode, QFile& out) {
   }
 }
 
+int svgTransactionFault(QFile& input, QFile& out, const QByteArray& mode) {
+  Reply reply;
+  reply.svg.inspection = {.outcome = Outcome::Success, .facts = {{1, 1}, {0, 0, 1, 1}, {1, 1}}};
+  QByteArray pixels;
+  auto inspection = replyControl(reply, Operation::SvgInspect, pixels);
+  if (mode == "svg-inspection-geometry") {
+    inspection["documentWidth"] = 1.0000000000001;
+  } else if (mode == "svg-inspection-pixels") {
+    inspection["bytes"] = 4;
+  }
+  out.write(frame(inspection));
+  out.flush();
+  const auto size = qFromBigEndian<quint32>(read(input, 4).constData());
+  if (size == 0 || size > controlCeiling) {
+    return 92;
+  }
+  qint64 bytes = 0;
+  const auto render = parseRequest(parseControl(read(input, size)), bytes);
+  if (render.operation != Operation::SvgRender || bytes != 0) {
+    return 93;
+  }
+  reply.svg.inspection.facts.defaultSize = {1.0000000000001, 1};
+  reply.svg.inspection.facts.documentSize = {1.0000000000001, 1};
+  reply.svg.image = QImage(1, 1, QImage::Format_RGBA8888_Premultiplied);
+  reply.svg.image.fill(Qt::red);
+  // The mismatched geometry must be rejected before the client reads any pixels.
+  out.write(frame(replyControl(reply, Operation::SvgRender, pixels)));
+  out.flush();
+  for (;;) {
+    pause();
+  }
+}
+
 int oneShotFault(QFile& input, QFile& out) {
   const auto size = qFromBigEndian<quint32>(read(input, 4).constData());
   if (size > controlCeiling) {
@@ -204,6 +237,9 @@ int oneShotFault(QFile& input, QFile& out) {
   const auto record = parseControl(read(input, size));
   auto request = parseRequest(record, length);
   auto mode = readMode(input, length);
+  if (request.operation == Operation::SvgInspect) {
+    return svgTransactionFault(input, out, mode);
+  }
   if (request.operation == Operation::Svg) {
     return svgFault(mode, out);
   }
@@ -268,12 +304,13 @@ int main(int argc, char** argv) {
     return 71;
   }
   QCoreApplication app(argc, argv);
-  if (argc == 2 && QByteArray(arguments[1]) == "--session-protocol-version") {
+  if (argc == 2 && (QByteArray(arguments[1]) == "--session-protocol-version" ||
+                    QByteArray(arguments[1]) == "--gif-protocol-version")) {
     std::fputs("1\n", stdout);
     return 0;
   }
   if (argc == 2 && QByteArray(arguments[1]) == "--svg-protocol-version") {
-    std::fputs("1\n", stdout);
+    std::printf("%d\n", svgProtocol);
     return 0;
   }
   QFile input;

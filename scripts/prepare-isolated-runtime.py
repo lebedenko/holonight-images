@@ -62,28 +62,18 @@ def prepare(helper, plugins, output):
             target.chmod(mode)
             if hashlib.sha256(target.read_bytes()).hexdigest() != record['sha256']:
                 raise ValueError('runtime copy verification failed')
-        # Preparation already trusts the explicitly supplied host-native helper.
-        # No image data is supplied. Older helpers exit on EOF and declare no
-        # reusable protocol; retained legacy generations remain one-shot capable.
-        capability = subprocess.run([str(stage / 'usr/libexec/holonight-images-helper'), '--session-protocol-version'], input=b'',
-                                    capture_output=True, timeout=5, check=False)
-        session_protocol = int(capability.returncode == 0 and capability.stdout == b'1\n')
-        capability = subprocess.run([str(stage / 'usr/libexec/holonight-images-helper'), '--gif-protocol-version'],
-                                    input=b'', capture_output=True, timeout=5, check=False)
-        gif_protocol = int(capability.returncode == 0 and capability.stdout == b'1\n')
-        if gif_protocol and not any(Path(path).name.startswith('libgif.so.') for path in records):
-            raise ValueError('GIF capability requires a bundled GIFLIB shared library')
-        manifest = dict(version=1, sessionProtocol=session_protocol,
-                        files=sorted(records.values(), key=lambda r: r['path']))
-        if gif_protocol:
-            manifest['gifProtocol'] = gif_protocol
-        capability = subprocess.run([str(stage / 'usr/libexec/holonight-images-helper'), '--svg-protocol-version'],
-                                    input=b'', capture_output=True, timeout=5, check=False)
-        if capability.returncode == 0 and capability.stdout == b'1\n':
-            if not any(path.startswith('usr/lib/') and Path(path).name.startswith('libQt6Svg.so.')
-                       for path in records):
-                raise ValueError('SVG capability requires a bundled Qt SVG shared library')
-            manifest['svgProtocol'] = 1
+        # Query the explicitly supplied host-native helper without image data.
+        executable = str(stage / 'usr/libexec/holonight-images-helper')
+        manifest = dict(version=1, files=sorted(records.values(), key=lambda r: r['path']))
+        for name, protocol in (('session', 1), ('gif', 1), ('svg', 2)):
+            capability = subprocess.run([executable, f'--{name}-protocol-version'], input=b'',
+                                        capture_output=True, timeout=5, check=False)
+            if capability.returncode != 0 or capability.stdout != f'{protocol}\n'.encode():
+                raise ValueError(f'helper must support {name} protocol {protocol}')
+            manifest[f'{name}Protocol'] = protocol
+        for library in ('libgif.so.', 'libQt6Svg.so.'):
+            if not any(path.startswith('usr/lib/') and Path(path).name.startswith(library) for path in records):
+                raise ValueError(f'missing required runtime library: {library}')
         data = (json.dumps(manifest, indent=2) + '\n').encode()
         if len(data) > 65536:
             raise ValueError('manifest exceeds runtime bound')

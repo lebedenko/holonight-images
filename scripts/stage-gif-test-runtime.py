@@ -26,7 +26,6 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('relocated_runtime', type=Path)
     parser.add_argument('pause_runtime', type=Path)
-    parser.add_argument('legacy_runtime', type=Path)
     parser.add_argument('--consumer', type=Path)
     parser.add_argument('--fixtures', type=Path)
     args = parser.parse_args()
@@ -34,7 +33,7 @@ def main():
         if not args.fixtures or os.geteuid() == 0:
             parser.error('run the consumer as the ordinary user with --fixtures')
         command = ['sudo', '-A', 'python3', str(Path(__file__).resolve()),
-                   str(args.relocated_runtime), str(args.pause_runtime), str(args.legacy_runtime)]
+                   str(args.relocated_runtime), str(args.pause_runtime)]
         with subprocess.Popen(command, stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True) as staging:
             try:
                 root = staging.stdout.readline().strip()
@@ -54,7 +53,6 @@ def main():
         root = Path(directory)
         root.chmod(0o755)
         stage(root, 'production', args.relocated_runtime)
-        stage(root, 'legacy', args.legacy_runtime)
         stage(root, 'pause', args.pause_runtime)
         print(root, flush=True)
         sys.stdin.readline()

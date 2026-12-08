@@ -12,10 +12,14 @@ run("${CMAKE_COMMAND}" --build "${TEST_ROOT}/build")
 set(consumer "${TEST_ROOT}/build/isolated-consumer")
 set(runtime "${TEST_ROOT}/relocated prefix/libexec/holonight-images/runtime")
 if(RUN_RUNTIME AND GIF_PAUSE_RUNTIME)
-  run("${PYTHON}" "${CMAKE_CURRENT_LIST_DIR}/../scripts/stage-gif-test-runtime.py" "${runtime}" "${GIF_PAUSE_RUNTIME}" "${LEGACY_RUNTIME}"
+  run("${PYTHON}" "${CMAKE_CURRENT_LIST_DIR}/../scripts/stage-gif-test-runtime.py" "${runtime}" "${GIF_PAUSE_RUNTIME}"
       --consumer "${consumer}" --fixtures "${FIXTURES}")
 elseif(RUN_RUNTIME)
   run("${consumer}" "${runtime}" "${FIXTURES}")
 else()
   run("${consumer}" "${runtime}" "${FIXTURES}" --inventory-only)
+endif()
+
+if(RUN_RUNTIME)
+  run("${TEST_ROOT}/build/isolated-svg-consumer" "${runtime}" --transaction)
 endif()

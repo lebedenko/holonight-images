@@ -50,8 +50,39 @@ int main(int argc, char** argv) {
       localFailures();
       return 0;
     }
-    require(argc == 7, "runtime, fixture, bound, input budget, output budget, and output file required");
+    if (argc == 3 && app.arguments()[2] == "--transaction") {
+      QBuffer source;
+      source.setData("<svg width='7.5' height='3.5'><rect width='8' height='4' fill='red'/></svg>");
+      require(source.open(QIODevice::ReadOnly) && source.seek(1), "SVG source seek");
+      std::atomic_bool cancelled{false};
+      const IsolatedClient client(app.arguments()[1]);
+      const auto inspect = [](const SvgInspection& inspection) {
+        require(inspection.facts.documentSize == QSizeF(7.5, 3.5), "unexpected SVG geometry");
+      };
+      const auto hit = client.svgSourceTransaction(source, 1024, 1, cancelled, [&](const SvgInspection& inspection) {
+        inspect(inspection);
+        return std::nullopt;
+      });
+      require(hit.result && hit.result->inspection.outcome == Outcome::Success && hit.result->image.isNull(),
+              qPrintable(hit.diagnostic));
+      const auto miss =
+          client.svgSourceTransaction(source, 1024, 65536, cancelled, [&](const SvgInspection& inspection) {
+            inspect(inspection);
+            return QSize(128, 128);
+          });
+      require(miss.result && miss.result->image.size() == QSize(128, 60), qPrintable(miss.diagnostic));
+      const auto stopped =
+          client.svgSourceTransaction(source, 1024, 65536, cancelled, [&](const SvgInspection& inspection) {
+            inspect(inspection);
+            cancelled.store(true);
+            return QSize(128, 128);
+          });
+      require(stopped.runtime == RuntimeStatus::Cancelled && !stopped.result, qPrintable(stopped.diagnostic));
+      return 0;
+    }
     const auto args = app.arguments();
+    const bool transaction = argc == 8 && args[7] == "--source-transaction";
+    require(argc == 7 || transaction, "runtime, fixture, bound, input budget, output budget, and output file required");
     QFile file(args[2]);
     require(file.open(QIODevice::ReadOnly), "fixture open failed");
     const auto size = args[3].toInt();
@@ -59,7 +90,11 @@ int main(int argc, char** argv) {
         .bound = {size, size}, .inputBytes = args[4].toLongLong(), .outputBytes = args[5].toLongLong()};
     const std::atomic_bool cancelled{false};
     require(file.seek(1), "fixture seek failed");
-    const auto isolated = IsolatedClient(args[1]).rasterizeSvg(file, options, cancelled);
+    const IsolatedClient client(args[1]);
+    const auto isolated = transaction
+                              ? client.svgSourceTransaction(file, options.inputBytes, options.outputBytes, cancelled,
+                                                            [&](const SvgInspection&) { return options.bound; })
+                              : client.rasterizeSvg(file, options, cancelled);
     require(file.isOpen(), "caller device closed");
     QJsonObject record{{"runtime", static_cast<int>(isolated.runtime)}, {"diagnostic", isolated.diagnostic}};
     if (isolated.result) {
