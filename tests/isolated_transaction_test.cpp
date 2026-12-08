@@ -77,6 +77,7 @@ class TransactionHelper : public testing::Test {
 class SvgHelper : public TransactionHelper {
  protected:
   const Request inspect{.operation = Operation::SvgInspect, .options = {.limits = limits, .bound = {}}};
+  const Request candidate{.operation = Operation::Decode, .options = {.limits = limits, .bound = {30, 20}}};
   const Request render{.operation = Operation::SvgRender, .options = {.limits = limits, .bound = {128, 128}}};
   const QByteArray document =
       "<svg xmlns='http://www.w3.org/2000/svg' width='7.5' height='3.5'><rect width='8' height='4' fill='red'/></svg>";
@@ -85,11 +86,12 @@ class SvgHelper : public TransactionHelper {
     process.write(frame(requestControl(request, bytes.size())) + bytes);
     process.waitForBytesWritten();
   }
-  SvgRenderResult receiveSvg(const Request& request) {
+  Reply receiveReply(const Request& request) {
     const auto length = qFromBigEndian<quint32>(receive(4).constData());
     const auto record = parseControl(receive(length));
-    return parseReply(record, receive(replyPayloadSize(record, request)), request).svg;
+    return parseReply(record, receive(replyPayloadSize(record, request)), request);
   }
+  SvgRenderResult receiveSvg(const Request& request) { return receiveReply(request).svg; }
 };
 
 TEST_F(SvgHelper, CanFinishAfterInspectionWithoutPixels) {
@@ -126,6 +128,36 @@ TEST_F(SvgHelper, RejectsRenderAfterResourceRejection) {
   ASSERT_TRUE(process.waitForFinished());
   EXPECT_NE(process.exitCode(), 0);
 }
+TEST_F(SvgHelper, DecodesFourCandidatesThenRendersTheRetainedSvg) {
+  send(inspect, document);
+  ASSERT_EQ(receiveSvg(inspect).inspection.outcome, Outcome::Success);
+  for (int attempt = 0; attempt < 3; ++attempt) {
+    send(candidate, "damaged");
+    EXPECT_NE(receiveReply(candidate).decoded.outcome, Outcome::Success);
+  }
+  send(candidate, png(Qt::blue));
+  const auto decoded = receiveReply(candidate).decoded;
+  ASSERT_EQ(decoded.outcome, Outcome::Success);
+  EXPECT_EQ(decoded.image.pixelColor(0, 0), QColor(Qt::blue));
+  send(render);
+  const auto rendered = receiveSvg(render);
+  ASSERT_EQ(rendered.image.size(), QSize(128, 60));
+  EXPECT_EQ(rendered.image.pixelColor(0, 0), QColor(Qt::red));
+  finish();
+}
+
+TEST_F(SvgHelper, RejectsAFifthCandidate) {
+  send(inspect, document);
+  ASSERT_EQ(receiveSvg(inspect).inspection.outcome, Outcome::Success);
+  for (int attempt = 0; attempt < 4; ++attempt) {
+    send(candidate, "damaged");
+    EXPECT_NE(receiveReply(candidate).decoded.outcome, Outcome::Success);
+  }
+  send(candidate, png(Qt::blue));
+  ASSERT_TRUE(process.waitForFinished());
+  EXPECT_NE(process.exitCode(), 0);
+}
+
 const Request inspectRequest{
     .operation = Operation::Inspect, .options = {.limits = limits, .bound = {}}, .metadata = true};
 const Request decodeRequest{

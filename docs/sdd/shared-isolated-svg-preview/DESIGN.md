@@ -8,13 +8,22 @@ and document size. The client validates the inspection before invoking the
 synchronous coordinator.
 
 The coordinator returns no bound for an inspect-only completion, or a positive
-pixel bound for one render. The second request carries the bound and the
+pixel bound for one render. The render request carries the bound and the
 original limits without a source payload. The client validates exact geometry
 against inspection and checks the pixel dimensions, premultiplied RGBA8 layout,
 stride and output budget. One-shot acknowledgement, normal helper exit and
 verified hierarchical cleanup precede delivery. Cancellation discards all
 provisional results. Cleanup failure takes precedence. Fixed-bound callers can
 continue to use `rasterizeSvg`.
+
+The cache-aware overload can pass a bounded PNG decoder to the coordinator.
+The helper accepts up to four candidate decode commands after successful
+inspection and can render the retained SVG once. PNG replies use the existing
+raster reply framing and validation, including validation of format, dimensions
+and decoded byte limits. Candidate pixels remain provisional until the SVG
+transaction returns success. A preparation probe records the optional
+`svgCachedPng` capability in the verified manifest. With older bundles the
+coordinator receives an empty decoder and can use a separate client operation.
 
 Every bundle requires SVG protocol 2, GIF protocol 1 and reusable-session
 protocol 1. Preparation probes all three versions and includes the Qt SVG and

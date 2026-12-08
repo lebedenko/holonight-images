@@ -263,6 +263,26 @@ int cleanupLeaseProbe(const QString& runtime) {
       }
     }
   }
+  {
+    RuntimeOwner owner(runtime);
+    auto generation = owner.acquire();
+    if (!generation) {
+      return 25;
+    }
+    QBuffer svg;
+    svg.setData("<svg width='16' height='16'><rect width='16' height='16'/></svg>");
+    if (!svg.open(QIODevice::ReadOnly)) {
+      return 26;
+    }
+    const std::atomic_bool cancelled{false};
+    const IsolatedClient client(generation);
+    const auto result = client.rasterizeSvg(svg, {.bound = {16, 16}}, cancelled);
+    if (result.runtime != RuntimeStatus::CleanupFailure || result.result || !owner.launchesDisabled() ||
+        owner.refresh() ||
+        client.rasterizeSvg(svg, {.bound = {16, 16}}, cancelled).runtime != RuntimeStatus::Unavailable) {
+      return 27;
+    }
+  }
   std::fputs("quarantined\n", stdout);
   std::fflush(stdout);
   char release = 0;

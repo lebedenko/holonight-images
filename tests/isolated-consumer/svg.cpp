@@ -71,6 +71,46 @@ int main(int argc, char** argv) {
             return QSize(128, 128);
           });
       require(miss.result && miss.result->image.size() == QSize(128, 60), qPrintable(miss.diagnostic));
+      QFile manifest(app.arguments()[1] + "/manifest.json");
+      require(manifest.open(QIODevice::ReadOnly), "open runtime manifest");
+      const bool capable = QJsonDocument::fromJson(manifest.readAll()).object().contains("svgCachedPng");
+      for (const bool render : {false, true}) {
+        const auto cached = client.svgSourceTransaction(
+            source, 1024, 65536, cancelled,
+            [&](const SvgInspection& inspection, const SvgCacheDecoder& decode) -> std::optional<QSize> {
+              inspect(inspection);
+              require(bool(decode) == capable, "unexpected SVG cache capability");
+              if (decode) {
+                QBuffer candidate;
+                candidate.setData("damaged");
+                require(candidate.open(QIODevice::ReadOnly), "open candidate");
+                const DecodeOptions bounded{.limits = {.inputBytes = 65536,
+                                                       .sourcePixels = 600,
+                                                       .sourceExtent = 30,
+                                                       .decodedBytes = 65536,
+                                                       .metadataBytes = 1024,
+                                                       .tiffMetadataBytes = 1024,
+                                                       .metadataRecords = 64},
+                                            .bound = {30, 20}};
+                require(decode(candidate, bounded).outcome != Outcome::Success, "damaged cache candidate accepted");
+                QImage blue(30, 20, QImage::Format_ARGB32);
+                blue.fill(Qt::blue);
+                QByteArray bytes;
+                QBuffer encoder(&bytes);
+                require(encoder.open(QIODevice::WriteOnly) && blue.save(&encoder, "PNG"), "encode PNG");
+                candidate.close();
+                candidate.setData(bytes);
+                require(candidate.open(QIODevice::ReadOnly), "open PNG candidate");
+                const auto decoded = decode(candidate, bounded);
+                require(decoded.outcome == Outcome::Success && decoded.image.pixelColor(0, 0) == QColor(Qt::blue),
+                        "unexpected cache pixels");
+              }
+              return render ? std::optional{QSize(128, 128)} : std::nullopt;
+            });
+        require(cached.runtime == RuntimeStatus::Success && cached.result &&
+                    (render ? cached.result->image.size() == QSize(128, 60) : cached.result->image.isNull()),
+                qPrintable(cached.diagnostic));
+      }
       const auto stopped =
           client.svgSourceTransaction(source, 1024, 65536, cancelled, [&](const SvgInspection& inspection) {
             inspect(inspection);

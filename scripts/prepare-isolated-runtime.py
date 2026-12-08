@@ -71,6 +71,10 @@ def prepare(helper, plugins, output):
             if capability.returncode != 0 or capability.stdout != f'{protocol}\n'.encode():
                 raise ValueError(f'helper must support {name} protocol {protocol}')
             manifest[f'{name}Protocol'] = protocol
+        cached_png = subprocess.run([executable, '--svg-cached-png-version'], input=b'',
+                                    capture_output=True, timeout=5, check=False)
+        if cached_png.returncode == 0 and cached_png.stdout == b'1\n':
+            manifest['svgCachedPng'] = 1
         for library in ('libgif.so.', 'libQt6Svg.so.'):
             if not any(path.startswith('usr/lib/') and Path(path).name.startswith(library) for path in records):
                 raise ValueError(f'missing required runtime library: {library}')

@@ -77,6 +77,10 @@ class SourceTransaction {
   Exchange exchange_;
 };
 using SourceCoordinator = std::function<DecodeResult(const Inspection&, SourceTransaction&)>;
+// Candidate pixels are provisional until the SVG transaction returns Success.
+using SvgCacheDecoder = std::function<DecodeResult(QIODevice&, const DecodeOptions&)>;
+// An empty decoder indicates an older bundle and permits the separate worker path.
+using SvgCacheCoordinator = std::function<std::optional<QSize>(const SvgInspection&, const SvgCacheDecoder&)>;
 // Session success (operator bool) proves validated replies and transaction-state destruction
 // acknowledged by a living helper. It does not prove terminal cleanup. A worker
 // compromise can persist across successful transactions until retirement.
@@ -212,6 +216,10 @@ class IsolatedClient {
   IsolatedResult<SvgRenderResult> svgSourceTransaction(QIODevice& source, qint64 inputBytes, qint64 outputBytes,
                                                        const std::atomic_bool& cancelled,
                                                        const SvgSourceCoordinator& coordinate) const;
+
+  IsolatedResult<SvgRenderResult> svgSourceTransaction(QIODevice& source, qint64 inputBytes, qint64 outputBytes,
+                                                       const std::atomic_bool& cancelled,
+                                                       const SvgCacheCoordinator& coordinate) const;
 
   // One inspection, at most four cached PNG attempts, then at most one source
   // decode. Callback exceptions terminate the transaction. No helper survives

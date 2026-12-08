@@ -87,21 +87,28 @@ class SvgTransaction {
       inspection_ = prepareSvg(*renderer_, bytes, cancelled_, SvgAnimation::Disabled);
       return {.inspection = inspection_, .image = {}};
     }
-    if (session || sequence != 1 || request.operation != Operation::SvgRender || !renderer_ ||
-        inspection_.outcome != Outcome::Success || request.options.limits.inputBytes != limits_.inputBytes ||
+    if (session || sequence < 1 || sequence > 5 || rendered_ || request.operation != Operation::SvgRender ||
+        !renderer_ || inspection_.outcome != Outcome::Success ||
+        request.options.limits.inputBytes != limits_.inputBytes ||
         request.options.limits.decodedBytes != limits_.decodedBytes) {
       throw ProtocolError("invalid SVG transaction command sequence");
     }
+    rendered_ = true;
     return renderPreparedSvg(*renderer_, inspection_,
                              {.bound = request.options.bound, .outputBytes = limits_.decodedBytes}, cancelled_);
   }
 
+  [[nodiscard]] bool canDecodeCandidate(const Request& request, int sequence) const {
+    return inspecting() && inspection_.outcome == Outcome::Success && !rendered_ && sequence >= 1 && sequence <= 4 &&
+           !request.options.bound.isEmpty() && request.options.limits.decodedBytes <= limits_.decodedBytes;
+  }
   [[nodiscard]] bool inspecting() const { return renderer_ != nullptr; }
 
  private:
   const std::atomic_bool cancelled_{false};
   std::unique_ptr<QSvgRenderer> renderer_;
   SvgInspection inspection_;
+  bool rendered_ = false;
   Limits limits_;
 };
 // Scope all transaction resources together; acknowledgement follows its destruction.
@@ -151,7 +158,10 @@ int serve(QFile& input, QFile& output, bool session = false, int transaction_id 
       retainedBytes = bytes;
     }
     Reply reply;
-    if (svg.inspecting() || request.operation == Operation::SvgInspect || request.operation == Operation::SvgRender) {
+    if (svg.inspecting() && request.operation == Operation::Decode && svg.canDecodeCandidate(request, sequence)) {
+      reply = execute(request, bytes, true);
+    } else if (svg.inspecting() || request.operation == Operation::SvgInspect ||
+               request.operation == Operation::SvgRender) {
       reply.svg = svg.execute(request, bytes, sequence, session || transaction);
     } else {
       reply = execute(request, bytes, transaction && sequence > 0 && !retained);
@@ -198,6 +208,10 @@ int main(int argc, char** argv) {
   }
   QCoreApplication app(argc, argv);
   if (argc == 2 && QByteArray(arguments[1]) == "--gif-protocol-version") {
+    std::fputs("1\n", stdout);
+    return 0;
+  }
+  if (argc == 2 && QByteArray(arguments[1]) == "--svg-cached-png-version") {
     std::fputs("1\n", stdout);
     return 0;
   }

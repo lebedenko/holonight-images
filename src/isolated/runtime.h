@@ -12,12 +12,13 @@ struct TransportResult {
   qint64 operation = 0;
 };
 using TransactionExchange = std::function<Reply(const Request&, const QByteArray&, bool)>;
+using SvgCoordinator = std::function<std::optional<QSize>(const SvgInspection&, const TransactionExchange&)>;
 using TransactionCoordinator = std::function<DecodeResult(const Inspection&, const TransactionExchange&)>;
 // Synchronous transport; construct/use/retire on one thread. One-shot and reusable
 // execution share launch, exchange validation and exactly-once retirement.
 class Execution {
  public:
-  explicit Execution(QString runtime, GenerationLease lease = {});
+  explicit Execution(QString runtime, GenerationLease lease = {}, bool svg = false);
   ~Execution();
   Execution(Execution&& other) noexcept;
   Execution& operator=(Execution&& other) noexcept;
@@ -28,8 +29,7 @@ class Execution {
   TransportResult gifCommand(GifCommand command, const QByteArray& bytes, const Limits& limits, const GifInfo& info,
                              const std::atomic_bool& cancelled, std::optional<GifReply>& reply);
   TransportResult transaction(const Request& request, const QByteArray& input, const std::atomic_bool& cancelled,
-                              const TransactionCoordinator& coordinate = {},
-                              const SvgSourceCoordinator& coordinateSvg = {});
+                              const TransactionCoordinator& coordinate = {}, const SvgCoordinator& coordinateSvg = {});
   TransportResult retire();
   [[nodiscard]] bool ready() const;
   [[nodiscard]] qint64 idleMemory() const;
@@ -41,5 +41,5 @@ class Execution {
 };
 TransportResult dispatch(const QString& runtime, const Request& request, const QByteArray& input,
                          const std::atomic_bool& cancelled, const TransactionCoordinator& coordinate = {},
-                         const GenerationLease& generation = {}, const SvgSourceCoordinator& coordinateSvg = {});
+                         const GenerationLease& generation = {}, const SvgCoordinator& coordinateSvg = {});
 }  // namespace HolonightImages::Isolation

@@ -4,17 +4,19 @@
 #include "runtime.h"
 
 #include <QElapsedTimer>
+#include <QLoggingCategory>
 
 #include <type_traits>
 
 namespace HolonightImages {
 namespace {
+Q_LOGGING_CATEGORY(svgPhases, "holonight.svg.grid.phases", QtWarningMsg)
 template <typename T, typename Select>
 IsolatedResult<T> run(const QString& runtime, QIODevice& source, const Isolation::Request& request,
                       const std::atomic_bool& cancelled, Select select,
                       const Isolation::TransactionCoordinator& coordinate = {}, const GenerationLease& generation = {},
                       Isolation::Execution* session = nullptr, bool* completed = nullptr,
-                      const SvgSourceCoordinator& coordinateSvg = {}) {
+                      const Isolation::SvgCoordinator& coordinateSvg = {}) {
   QElapsedTimer clock;
   clock.start();
   IsolatedResult<T> result;
@@ -51,6 +53,9 @@ IsolatedResult<T> run(const QString& runtime, QIODevice& source, const Isolation
     return local(Outcome::Unsupported);
   }
   auto captured = Isolation::capture(source, limits.inputBytes, cancelled);
+  if constexpr (std::is_same_v<T, SvgRenderResult>) {
+    qCDebug(svgPhases) << "source-capture-ns" << clock.nsecsElapsed();
+  }
   if (captured.outcome == Isolation::CaptureOutcome::Cancelled) {
     result.runtime = RuntimeStatus::Cancelled;
     return result;
@@ -87,46 +92,53 @@ struct TransactionAccess {
   static Isolation::TransactionCoordinator make(const std::atomic_bool& cancelled,
                                                 const SourceCoordinator& coordinate) {
     return [&cancelled, coordinate](const Inspection& inspection, const Isolation::TransactionExchange& exchange) {
-      std::exception_ptr failure;
-      SourceTransaction transaction([&](QIODevice* candidate, const DecodeOptions& options) {
-        try {
-          if (failure) {
-            std::rethrow_exception(failure);
-          }
-          const Isolation::Request request{
-              .operation = Isolation::Operation::Decode,
-              .options = options,
-              .metadata = true,
-          };
-          // Round-trip controls before sending to validate caller-supplied limits.
-          qint64 count = 0;
-          Isolation::parseRequest(Isolation::requestControl(request, 0), count);
-          QByteArray bytes;
-          if (candidate) {
-            auto captured = Isolation::capture(*candidate, options.limits.inputBytes, cancelled);
-            if (captured.outcome != Isolation::CaptureOutcome::Success) {
-              if (captured.outcome == Isolation::CaptureOutcome::Cancelled) {
-                throw Isolation::ProtocolError("cancelled during candidate capture");
-              }
-              DecodeResult failed;
-              failed.outcome = captured.outcome == Isolation::CaptureOutcome::IoFailure ? Outcome::IoFailure
-                                                                                        : Outcome::ResourceLimit;
-              return failed;
-            }
-            bytes = std::move(captured.bytes);
-          }
-          return exchange(request, bytes, candidate == nullptr).decoded;
-        } catch (...) {
-          failure = std::current_exception();
-          throw;
-        }
-      });
-      auto selected = coordinate(inspection, transaction);
-      if (failure) {
-        std::rethrow_exception(failure);
-      }
-      return selected;
+      return withTransaction(cancelled, exchange,
+                             [&](SourceTransaction& transaction) { return coordinate(inspection, transaction); });
     };
+  }
+
+  template <typename Coordinate>
+  static auto withTransaction(const std::atomic_bool& cancelled, const Isolation::TransactionExchange& exchange,
+                              Coordinate coordinate) -> std::invoke_result_t<Coordinate, SourceTransaction&> {
+    std::exception_ptr failure;
+    SourceTransaction transaction([&](QIODevice* candidate, const DecodeOptions& options) {
+      try {
+        if (failure) {
+          std::rethrow_exception(failure);
+        }
+        const Isolation::Request request{
+            .operation = Isolation::Operation::Decode,
+            .options = options,
+            .metadata = true,
+        };
+        // Round-trip controls before sending to validate caller-supplied limits.
+        qint64 count = 0;
+        Isolation::parseRequest(Isolation::requestControl(request, 0), count);
+        QByteArray bytes;
+        if (candidate) {
+          auto captured = Isolation::capture(*candidate, options.limits.inputBytes, cancelled);
+          if (captured.outcome != Isolation::CaptureOutcome::Success) {
+            if (captured.outcome == Isolation::CaptureOutcome::Cancelled) {
+              throw Isolation::ProtocolError("cancelled during candidate capture");
+            }
+            DecodeResult failed;
+            failed.outcome =
+                captured.outcome == Isolation::CaptureOutcome::IoFailure ? Outcome::IoFailure : Outcome::ResourceLimit;
+            return failed;
+          }
+          bytes = std::move(captured.bytes);
+        }
+        return exchange(request, bytes, candidate == nullptr).decoded;
+      } catch (...) {
+        failure = std::current_exception();
+        throw;
+      }
+    });
+    auto selected = coordinate(transaction);
+    if (failure) {
+      std::rethrow_exception(failure);
+    }
+    return selected;
   }
 };
 IsolatedClient::IsolatedClient(QString runtimeDirectory) : runtimeDirectory_(std::move(runtimeDirectory)) {}
@@ -171,13 +183,31 @@ IsolatedResult<SvgRenderResult> IsolatedClient::svgSourceTransaction(QIODevice& 
                                                                      qint64 outputBytes,
                                                                      const std::atomic_bool& cancelled,
                                                                      const SvgSourceCoordinator& coordinate) const {
+  return svgSourceTransaction(
+      source, inputBytes, outputBytes, cancelled,
+      [&](const SvgInspection& inspection, const SvgCacheDecoder&) { return coordinate(inspection); });
+}
+IsolatedResult<SvgRenderResult> IsolatedClient::svgSourceTransaction(QIODevice& source, qint64 inputBytes,
+                                                                     qint64 outputBytes,
+                                                                     const std::atomic_bool& cancelled,
+                                                                     const SvgCacheCoordinator& coordinate) const {
   Limits limits{};
   limits.inputBytes = inputBytes;
   limits.decodedBytes = outputBytes;
   return run<SvgRenderResult>(
       runtimeDirectory_, source,
       {.operation = Isolation::Operation::SvgInspect, .options = {.limits = limits, .bound = {}}}, cancelled,
-      [](Isolation::Reply reply) { return std::move(reply.svg); }, {}, generation_, nullptr, nullptr, coordinate);
+      [](Isolation::Reply reply) { return std::move(reply.svg); }, {}, generation_, nullptr, nullptr,
+      [&](const SvgInspection& inspection, const Isolation::TransactionExchange& exchange) {
+        if (!exchange) {
+          return coordinate(inspection, {});
+        }
+        return TransactionAccess::withTransaction(cancelled, exchange, [&](SourceTransaction& transaction) {
+          return coordinate(inspection, [&](QIODevice& candidate, const DecodeOptions& options) {
+            return transaction.decodeCachedPng(candidate, options);
+          });
+        });
+      });
 }
 DecodeResult SourceTransaction::decodeCachedPng(QIODevice& candidate, const DecodeOptions& options) {
   return exchange_(&candidate, options);
