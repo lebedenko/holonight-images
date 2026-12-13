@@ -41,6 +41,41 @@ void localFailures() {
   check(failed, {.bound = {}}, Outcome::ResourceLimit);
   check(failed, {.bound = {128, 128}, .inputBytes = 0}, Outcome::ResourceLimit);
   check(failed, {.bound = {128, 128}, .outputBytes = 0}, Outcome::ResourceLimit);
+  const auto viewportLimit = [&](const IsolatedSvgRenderOptions& options, const QTransform& transform) {
+    const auto rejected = client.rasterizeSvgViewport(failed, options, transform, cancelled);
+    require(rejected.result && rejected.result->inspection.outcome == Outcome::ResourceLimit &&
+                rejected.result->image.isNull(),
+            "invalid viewport accepted");
+  };
+  viewportLimit({.bound = {16385, 1}}, {});
+  viewportLimit({.bound = {2, 2}, .outputBytes = 15}, {});
+  viewportLimit(options, QTransform::fromScale(1, 0));
+  viewportLimit(options, QTransform(1, 0, 1e-15, 0, 1, 0, 0, 0, 1));
+}
+void checkViewport(const QString& runtime, bool available) {
+  const IsolatedClient client(runtime);
+  std::atomic_bool cancelled{false};
+  QBuffer source;
+  source.setData("<svg width='1' height='1'><rect width='1' height='1' fill='red'/></svg>");
+  require(source.open(QIODevice::ReadOnly), "open viewport source");
+  const IsolatedSvgRenderOptions options{.bound = {2, 2}, .outputBytes = 16};
+  const auto transform = QTransform::fromTranslate(1, 0);
+  const auto reply = client.rasterizeSvgViewport(source, options, transform, cancelled);
+  if (!available) {
+    require(reply.runtime == RuntimeStatus::Unavailable && !reply.result &&
+                reply.diagnostic.contains("runtime lacks SVG viewport support"),
+            qPrintable(reply.diagnostic));
+    return;
+  }
+  require(reply.runtime == RuntimeStatus::Success && reply.result, qPrintable(reply.diagnostic));
+  const auto& pixels = reply.result->image;
+  require(pixels.size() == QSize(2, 2) && pixels.format() == QImage::Format_RGBA8888_Premultiplied &&
+              pixels.pixelColor(0, 0) == QColor(Qt::transparent) && pixels.pixelColor(1, 0) == QColor(Qt::red),
+          "incorrect viewport pixels");
+  cancelled.store(true);
+  const auto stopped = client.rasterizeSvgViewport(source, options, transform, cancelled);
+  require(stopped.runtime == RuntimeStatus::Cancelled && !stopped.result, "cancelled viewport returned pixels");
+  require(source.isOpen(), "caller device closed");
 }
 void checkTransaction(const QString& runtime) {
   QBuffer source;
@@ -122,6 +157,10 @@ int main(int argc, char** argv) {
   try {
     if (argc == 2 && QCoreApplication::arguments()[1] == "--local-failures") {
       localFailures();
+      return 0;
+    }
+    if (argc == 3 && QCoreApplication::arguments()[2].startsWith("--viewport")) {
+      checkViewport(QCoreApplication::arguments()[1], QCoreApplication::arguments()[2] == "--viewport");
       return 0;
     }
     if (argc == 3 && QCoreApplication::arguments()[2] == "--transaction") {

@@ -159,6 +159,12 @@ callers choose a render bound after validated inspection or complete without
 rendering. Every runtime bundle requires SVG protocol 2, GIF protocol 1 and
 reusable-session protocol 1. See the [shared isolated SVG contract and acceptance commands](docs/sdd/shared-isolated-svg-preview/DESIGN.md).
 
+`IsolatedClient::rasterizeSvgViewport` takes a physical viewport size and a
+document-to-device affine transform. It returns transparent premultiplied
+pixels for that viewport after verified cleanup. This operation requires the
+optional `svgViewport` bundle capability under SVG protocol 2.
+See the [viewport contract](docs/sdd/isolated-svg-viewport/DESIGN.md).
+
 The installed [GIF session API](docs/sdd/isolated-gif-session/DESIGN.md) uses
 `GifSession` with a protected runtime generation. It returns sequential
 premultiplied frames, raw delays and the source's loop declaration.

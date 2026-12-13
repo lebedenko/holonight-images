@@ -20,6 +20,8 @@ else()
   run("${consumer}" "${runtime}" "${FIXTURES}" --inventory-only)
 endif()
 
+run("${TEST_ROOT}/build/isolated-svg-consumer" --local-failures)
 if(RUN_RUNTIME)
+  run("${TEST_ROOT}/build/isolated-svg-consumer" "${runtime}" --viewport)
   run("${TEST_ROOT}/build/isolated-svg-consumer" "${runtime}" --transaction)
 endif()

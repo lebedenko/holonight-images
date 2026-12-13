@@ -5,15 +5,16 @@ images=$(cd "$(dirname "$0")/../.." && pwd)
 run=$(realpath -m "${1:?pass a new build directory}")
 plugins=${2:?pass the host Qt plugin directory}
 mkdir "$run"
+baseline=3fff1c40b74628bc1a886f11748b4e4d27dbffa1
 mkdir "$run/source"
-git -C "$images" archive HEAD | tar -x -C "$run/source"
+git -C "$images" archive "$baseline" | tar -x -C "$run/source"
 git -C "$run/source" apply "$images/experiments/svg-viewport/viewport.patch"
 
 for variant in baseline clipped; do
   source="$run/source"
   if [[ $variant == baseline ]]; then
     mkdir "$run/baseline-source"
-    git -C "$images" archive HEAD | tar -x -C "$run/baseline-source"
+    git -C "$images" archive "$baseline" | tar -x -C "$run/baseline-source"
     source="$run/baseline-source"
   fi
   build="$run/$variant-build"

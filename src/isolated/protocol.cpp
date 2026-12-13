@@ -258,10 +258,25 @@ int pixelDepth(int format) {
       return 0;
   }
 }
+bool validViewport(const Request& request) {
+  const auto size = request.options.bound;
+  const auto& matrix = request.documentToDevice;
+  if (size.isEmpty() || size.width() > 16384 || size.height() > 16384 ||
+      static_cast<qint64>(size.width()) * size.height() > request.options.limits.decodedBytes / 4 ||
+      matrix.m13() != 0 || matrix.m23() != 0 || matrix.m33() != 1 || !matrix.isInvertible()) {
+    return false;
+  }
+  for (const auto value : {matrix.m11(), matrix.m12(), matrix.m21(), matrix.m22(), matrix.dx(), matrix.dy()}) {
+    if (!std::isfinite(value) || std::abs(value) > 1048576) {
+      return false;
+    }
+  }
+  return true;
+}
 QJsonObject requestControl(const Request& request, qint64 bytes) {
   const auto& limits = request.options.limits;
   if (isSvg(request.operation)) {
-    return {
+    QJsonObject record{
         {"version", 1},
         {"operation", static_cast<int>(request.operation)},
         {"svgProtocol", svgProtocol},
@@ -271,6 +286,12 @@ QJsonObject requestControl(const Request& request, qint64 bytes) {
         {"width", request.options.bound.width()},
         {"height", request.options.bound.height()},
     };
+    if (request.operation == Operation::SvgViewport) {
+      const auto& matrix = request.documentToDevice;
+      record["transform"] =
+          QJsonArray{matrix.m11(), matrix.m12(), matrix.m21(), matrix.m22(), matrix.dx(), matrix.dy()};
+    }
+    return record;
   }
   return {
       {"version", 1},
@@ -292,17 +313,28 @@ QJsonObject requestControl(const Request& request, qint64 bytes) {
 Request parseRequest(const QJsonObject& record, qint64& bytes) {
   integer(record, "version", 1, 1);
   Request request;
-  request.operation = Operation(integer(record, "operation", 0, static_cast<int>(Operation::SvgRender)));
+  request.operation = Operation(integer(record, "operation", 0, static_cast<int>(Operation::SvgViewport)));
   bytes = integer(record, "bytes", 0, byteCeiling);
   if (isSvg(request.operation)) {
     integer(record, "svgProtocol", svgProtocol, svgProtocol);
-    require(record.size() == 8);
+    const bool viewport = request.operation == Operation::SvgViewport;
+    require(record.size() == (viewport ? 9 : 8));
     request.options.limits.inputBytes = integer(record, "input", 1, svgInputCeiling);
     request.options.limits.decodedBytes = integer(record, "decoded", 1, byteCeiling);
     const bool inspecting = request.operation == Operation::SvgInspect;
     request.options.bound = {
         static_cast<int>(integer(record, "width", inspecting ? -1 : 1, inspecting ? -1 : INT_MAX)),
         static_cast<int>(integer(record, "height", inspecting ? -1 : 1, inspecting ? -1 : INT_MAX))};
+    if (viewport) {
+      const auto values = record["transform"].toArray();
+      require(values.size() == 6);
+      for (const auto value : values) {
+        require(value.isDouble());
+      }
+      request.documentToDevice = QTransform(values[0].toDouble(), values[1].toDouble(), values[2].toDouble(),
+                                            values[3].toDouble(), values[4].toDouble(), values[5].toDouble());
+      require(validViewport(request));
+    }
     require(request.operation != Operation::SvgRender || bytes == 0);
     require(bytes <= request.options.limits.inputBytes);
     return request;
@@ -402,7 +434,9 @@ qint64 replyPayloadSize(const QJsonObject& record, const Request& request, const
     require(bytes == 0 && record.size() == 14);
     return bytes;
   }
-  const auto size = svgPixelSize(inspection.facts.documentSize, request.options.bound);
+  const auto size = request.operation == Operation::SvgViewport
+                        ? request.options.bound
+                        : svgPixelSize(inspection.facts.documentSize, request.options.bound);
   require(!size.isEmpty() && record.size() == 18);
   integer(record, "width", size.width(), size.width());
   integer(record, "height", size.height(), size.height());
@@ -421,7 +455,9 @@ Reply parseReply(const QJsonObject& record, const QByteArray& pixels, const Requ
   if (isSvg(request.operation)) {
     reply.svg.inspection = readSvgInspection(record);
     if (bytes != 0) {
-      const auto size = svgPixelSize(reply.svg.inspection.facts.documentSize, request.options.bound);
+      const auto size = request.operation == Operation::SvgViewport
+                            ? request.options.bound
+                            : svgPixelSize(reply.svg.inspection.facts.documentSize, request.options.bound);
       QImage image(size, svgPixelFormat);
       require(!image.isNull() && image.sizeInBytes() == bytes);
       std::memcpy(image.bits(), pixels.constData(), static_cast<size_t>(bytes));

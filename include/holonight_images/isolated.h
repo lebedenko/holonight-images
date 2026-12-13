@@ -1,5 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #pragma once
+
+#include <QTransform>
+
 #include <functional>
 #include <holonight_images/image.h>
 #include <holonight_images/svg.h>
@@ -209,6 +212,11 @@ class IsolatedClient {
 
   IsolatedResult<SvgRenderResult> rasterizeSvg(QIODevice& source, const IsolatedSvgRenderOptions& options,
                                                const std::atomic_bool& cancelled) const;
+
+  // The bound is the physical viewport size. Pixels outside the SVG are transparent.
+  IsolatedResult<SvgRenderResult> rasterizeSvgViewport(QIODevice& source, const IsolatedSvgRenderOptions& options,
+                                                       const QTransform& documentToDevice,
+                                                       const std::atomic_bool& cancelled) const;
 
   // Runs the callback synchronously after successful, validated inspection.
   // Return no bound to finish without pixels. Callback work is provisional

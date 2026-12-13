@@ -3,6 +3,7 @@
 #include "limits.h"
 
 #include <QJsonObject>
+#include <QTransform>
 
 #include <holonight_images/isolated.h>
 #include <stdexcept>
@@ -12,14 +13,16 @@ constexpr qint64 controlCeiling = 65536;
 struct ProtocolError : std::runtime_error {
   using std::runtime_error::runtime_error;
 };
-enum class Operation : unsigned char { Inspect, Metadata, Decode, Svg, SvgInspect, SvgRender };
+enum class Operation : unsigned char { Inspect, Metadata, Decode, Svg, SvgInspect, SvgRender, SvgViewport };
 constexpr int svgProtocol = 2;
 constexpr bool isSvg(Operation operation) { return operation >= Operation::Svg; }
 struct Request {
   Operation operation = Operation::Inspect;
   DecodeOptions options;
   bool metadata{};
+  QTransform documentToDevice{};
 };
+bool validViewport(const Request& request);
 struct Reply {
   Inspection inspection;
   MetadataResult metadata;

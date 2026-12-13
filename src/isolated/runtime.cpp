@@ -213,7 +213,8 @@ class Execution::State {
   }
   // Keep scope ownership, limits and trusted gate release in security order.
   // NOLINTNEXTLINE(readability-function-cognitive-complexity)
-  void launch() {
+  void launch(bool requireViewport) {
+    bool svgViewport = false;
     const auto verificationStart = timing_svg ? elapsed.nsecsElapsed() : 0;
     QStringList binds;
     try {
@@ -231,8 +232,9 @@ class Execution::State {
         resolved = held.runtimeDirectory();
         binds = GenerationAccess::binds(held);
         svg_cached_png = GenerationAccess::svgCachedPng(held);
+        svgViewport = GenerationAccess::svgViewport(held);
       } else {
-        binds = verifyRuntime(runtime, &svg_cached_png);
+        binds = verifyRuntime(runtime, &svg_cached_png, &svgViewport);
       }
     } catch (const std::exception& e) {
       throw Failure{.status = RuntimeStatus::Unavailable, .message = QString::fromUtf8(e.what())};
@@ -243,6 +245,9 @@ class Execution::State {
     }
     if (cancelled->load()) {
       throw Failure{.status = RuntimeStatus::Cancelled, .message = "cancelled before launch"};
+    }
+    if (requireViewport && !svgViewport) {
+      throw Failure{.status = RuntimeStatus::Unavailable, .message = "runtime lacks SVG viewport support"};
     }
     for (const auto* tool : {"/usr/bin/bwrap", "/usr/bin/systemd-run", "/usr/bin/systemctl"}) {
       if (!QFileInfo(tool).isExecutable()) {
@@ -614,7 +619,7 @@ Execution& Execution::operator=(Execution&& other) noexcept {
 void Execution::setTransactionStartedCallback(std::function<void()> callback) {
   state_->transaction_started = std::move(callback);
 }
-TransportResult Execution::prepare(const std::atomic_bool& cancelled, bool reusable, bool gif) {
+TransportResult Execution::prepare(const std::atomic_bool& cancelled, bool reusable, bool gif, bool svgViewport) {
   if (state_->prepared || state_->retired) {
     return {.status = RuntimeStatus::Unavailable, .reply = {}, .diagnostic = "execution already prepared or retired"};
   }
@@ -625,7 +630,7 @@ TransportResult Execution::prepare(const std::atomic_bool& cancelled, bool reusa
     if ((reusable || gif) && !state_->held) {
       throw Failure{.status = RuntimeStatus::Unavailable, .message = "session requires a protected generation lease"};
     }
-    state_->launch();
+    state_->launch(svgViewport);
   });
   if (state_->result.status != RuntimeStatus::Success) {
     state_->retire();
@@ -747,7 +752,7 @@ TransportResult dispatch(const QString& runtime, const Request& request, const Q
                          const std::atomic_bool& cancelled, const TransactionCoordinator& coordinate,
                          const GenerationLease& generation, const SvgCoordinator& coordinateSvg) {
   Execution execution(runtime, generation, isSvg(request.operation));
-  auto prepared = execution.prepare(cancelled, false);
+  auto prepared = execution.prepare(cancelled, false, false, request.operation == Operation::SvgViewport);
   if (prepared.status != RuntimeStatus::Success) {
     return prepared;
   }

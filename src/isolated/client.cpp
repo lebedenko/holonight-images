@@ -40,7 +40,8 @@ IsolatedResult<T> run(const QString& runtime, QIODevice& source, const Isolation
   if constexpr (std::is_same_v<T, SvgRenderResult>) {
     if ((request.operation == Isolation::Operation::Svg && request.options.bound.isEmpty()) || limits.inputBytes <= 0 ||
         limits.inputBytes > Isolation::svgInputCeiling || limits.decodedBytes <= 0 ||
-        limits.decodedBytes > Isolation::byteCeiling) {
+        limits.decodedBytes > Isolation::byteCeiling ||
+        (request.operation == Isolation::Operation::SvgViewport && !Isolation::validViewport(request))) {
       return local(Outcome::ResourceLimit);
     }
   } else if (!valid(limits) || limits.inputBytes > Isolation::byteCeiling ||
@@ -178,6 +179,20 @@ IsolatedResult<SvgRenderResult> IsolatedClient::rasterizeSvg(QIODevice& source, 
       runtimeDirectory_, source,
       {.operation = Isolation::Operation::Svg, .options = {.limits = limits, .bound = options.bound}}, cancelled,
       [](Isolation::Reply reply) { return std::move(reply.svg); }, {}, generation_);
+}
+IsolatedResult<SvgRenderResult> IsolatedClient::rasterizeSvgViewport(QIODevice& source,
+                                                                     const IsolatedSvgRenderOptions& options,
+                                                                     const QTransform& documentToDevice,
+                                                                     const std::atomic_bool& cancelled) const {
+  Limits limits{};
+  limits.inputBytes = options.inputBytes;
+  limits.decodedBytes = options.outputBytes;
+  return run<SvgRenderResult>(
+      runtimeDirectory_, source,
+      {.operation = Isolation::Operation::SvgViewport,
+       .options = {.limits = limits, .bound = options.bound},
+       .documentToDevice = documentToDevice},
+      cancelled, [](Isolation::Reply reply) { return std::move(reply.svg); }, {}, generation_);
 }
 IsolatedResult<SvgRenderResult> IsolatedClient::svgSourceTransaction(QIODevice& source, qint64 inputBytes,
                                                                      qint64 outputBytes,

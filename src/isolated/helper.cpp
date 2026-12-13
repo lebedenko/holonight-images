@@ -8,9 +8,11 @@
 #include <QCoreApplication>
 #include <QFile>
 #include <QImageReader>
+#include <QPainter>
 #include <QSvgRenderer>
 #include <QtEndian>
 
+#include <cmath>
 #include <cstdio>
 #include <poll.h>
 #include <print>
@@ -56,6 +58,28 @@ Reply execute(const Request& request, QByteArray& bytes, bool cachedPng) {
   device.open(QIODevice::ReadOnly);
   const std::atomic_bool cancelled{false};
   Reply reply;
+  if (request.operation == Operation::SvgViewport) {
+    QSvgRenderer renderer;
+    reply.svg.inspection = prepareSvg(renderer, bytes, cancelled, SvgAnimation::Disabled);
+    if (reply.svg.inspection.outcome != Outcome::Success) {
+      return reply;
+    }
+    QImage image(request.options.bound, QImage::Format_ARGB32_Premultiplied);
+    if (image.isNull()) {
+      reply.svg.inspection.outcome = Outcome::ResourceLimit;
+      return reply;
+    }
+    image.fill(Qt::transparent);
+    {
+      QPainter painter(&image);
+      const auto& transform = request.documentToDevice;
+      painter.setRenderHint(QPainter::SmoothPixmapTransform, std::hypot(transform.m11(), transform.m12()) < 1);
+      painter.setWorldTransform(transform);
+      renderer.render(&painter, QRectF(QPointF{}, reply.svg.inspection.facts.documentSize));
+    }
+    reply.svg.image = std::move(image);
+    return reply;
+  }
   if (request.operation == Operation::Svg) {
     reply.svg = HolonightImages::rasterizeSvg(
         bytes, {.bound = request.options.bound, .outputBytes = request.options.limits.decodedBytes}, cancelled);
@@ -209,6 +233,10 @@ int main(int argc, char** argv) {
   }
   QCoreApplication app(argc, argv);
   if (argc == 2 && QByteArray(arguments[1]) == "--gif-protocol-version") {
+    std::fputs("1\n", stdout);
+    return 0;
+  }
+  if (argc == 2 && QByteArray(arguments[1]) == "--svg-viewport-version") {
     std::fputs("1\n", stdout);
     return 0;
   }
