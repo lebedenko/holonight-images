@@ -1,7 +1,7 @@
 cmake_minimum_required(VERSION 3.25)
 project(isolated-consumer LANGUAGES CXX)
 find_package(HolonightImages CONFIG REQUIRED)
-add_executable(isolated-consumer main.cpp gif.cpp)
+add_executable(isolated-consumer main.cpp gif.cpp still.cpp)
 target_link_libraries(isolated-consumer PRIVATE HolonightImages::Isolated)
 add_executable(isolated-svg-consumer svg.cpp)
 target_link_libraries(isolated-svg-consumer PRIVATE HolonightImages::Isolated)

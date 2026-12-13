@@ -81,10 +81,10 @@ TEST_F(RuntimeVerification, CountsManifestTowardByteLimitBeforeHashingPayload) {
   add(path);
   QFile payload(directory.path() + "/" + path);
   ASSERT_TRUE(payload.open(QIODevice::WriteOnly));
-  ASSERT_TRUE(payload.resize(128LL * 1024 * 1024));
+  ASSERT_TRUE(payload.resize(144LL * 1024 * 1024));
   payload.close();
   auto record = files.last().toObject();
-  record["size"] = 128LL * 1024 * 1024;
+  record["size"] = 144LL * 1024 * 1024;
   files[files.size() - 1] = record;
   manifest();
   try {

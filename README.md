@@ -6,7 +6,7 @@ Synchronous Qt raster/SVG inspection, bounded decoding/rasterization and structu
 Extracted from HoloNight Viewer and Files under GPL-3.0-or-later.
 
 Requires CMake 3.25+, C++23, Qt 6.11 Core/Gui/Svg, libexif and libwebp. Tests additionally use installed GoogleTest >=1.14 (CONFIG) and Python.
-No KDE dependency. Runtime formats come from installed Qt image handlers; AVIF is not guaranteed.
+The in-process API has no KDE build dependency. Its formats come from the available Qt image handlers. The isolated runtime has an explicit plugin inventory.
 
 ```sh
 cmake -S . -B build/release -G Ninja -DCMAKE_BUILD_TYPE=Release -DBUILD_TESTING=ON
@@ -128,6 +128,12 @@ filename fallback. Fragment references in use/paint resources remain allowed. Em
 allocation ceiling and renderer resource checks, not the caller's final output-image budget.
 
 ## Opt-in isolated image client (Linux)
+
+The host-native isolated bundle includes KDE's AVIF and HEIF Qt plugins.
+It decodes the primary still at 8 or 10 bits for SDR sRGB and Display P3 and
+delivers sRGB pixels with alpha. PQ and HLG content is unsupported. New bundles
+may exceed the old 128 MiB limit and require rebuilt clients before activation.
+See the [runtime design](docs/sdd/sandboxed-still-images/DESIGN.md).
 
 `HolonightImages::Isolated` provides synchronous inspection, structured metadata and
 first-frame raster decoding, and static SVG rendering. `IsolatedClient` uses a fresh sandboxed helper and

@@ -16,7 +16,7 @@
 
 namespace HolonightImages::Isolation {
 namespace {
-constexpr qint64 runtimeByteCeiling = 128LL * 1024 * 1024;
+constexpr qint64 runtimeByteCeiling = 144LL * 1024 * 1024;
 constexpr qsizetype runtimeFileCeiling = 128;
 QByteArray fileBytes(const QString& path, qint64 limit = controlCeiling) {
   QFile file(path);

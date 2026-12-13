@@ -5,6 +5,7 @@
 #include "verification.h"
 
 #include <QBuffer>
+#include <QColorSpace>
 #include <QCoreApplication>
 #include <QFile>
 #include <QImageReader>
@@ -87,19 +88,40 @@ Reply execute(const Request& request, QByteArray& bytes, bool cachedPng) {
   }
   // Sniff and reject formats outside this milestone before invoking the provider.
   const auto format = canonicalFormat(QImageReader::imageFormat(&device));
-  const bool qualified = QList<QByteArray>{"png", "jpeg", "bmp", "tiff", "webp", "gif"}.contains(format);
+  const bool stillContainer = format == "avif" || format == "heif";
+  const bool qualified =
+      stillContainer || QList<QByteArray>{"png", "jpeg", "bmp", "tiff", "webp", "gif"}.contains(format);
   if (!qualified || (cachedPng && format != "png")) {
     reply.inspection.outcome = Outcome::Unsupported;
     reply.metadata.outcome = Outcome::Unsupported;
     reply.decoded.outcome = Outcome::Unsupported;
     reply.decoded.inspection.outcome = Outcome::Unsupported;
   } else if (request.operation == Operation::Inspect) {
-    reply.inspection = HolonightImages::inspect(device, request.options.limits, cancelled, request.options.orientation,
+    reply.inspection = HolonightImages::inspect(device, request.options.limits, cancelled,
+                                                stillContainer ? OrientationPolicy::Apply : request.options.orientation,
                                                 request.metadata);
   } else if (request.operation == Operation::Metadata) {
     reply.metadata = HolonightImages::readMetadata(device, request.options.limits, cancelled);
   } else {
-    reply.decoded = HolonightImages::decode(device, request.options, cancelled);
+    auto options = request.options;
+    // Container transforms describe presentation geometry and are independent of EXIF.
+    if (stillContainer) {
+      options.orientation = OrientationPolicy::Apply;
+    }
+    reply.decoded = HolonightImages::decode(device, options, cancelled);
+    if (stillContainer && reply.decoded.outcome == Outcome::Success) {
+      auto& image = reply.decoded.image;
+      const auto color = image.colorSpace();
+      using Transfer = QColorSpace::TransferFunction;
+      if (color.transferFunction() == Transfer::St2084 || color.transferFunction() == Transfer::Hlg) {
+        reply.decoded.outcome = Outcome::Unsupported;
+        image = {};
+      } else if (color.isValid()) {
+        image.convertToColorSpace(QColorSpace::SRgb);
+      } else {
+        image.setColorSpace(QColorSpace::SRgb);
+      }
+    }
   }
   return reply;
 }

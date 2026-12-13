@@ -3,7 +3,7 @@
 """Explicit host-native preparation; never used during runtime launch.
 
 The output must be a new directory. Build the helper against host libraries first.
-Only the four qualified external Qt image plugins and their ELF closure are copied.
+Only the qualified external Qt image plugins and their ELF closure are copied.
 PNG/BMP live in QtGui. No SVG plugin or host search directories enter the sandbox.
 """
 import argparse
@@ -22,7 +22,7 @@ def prepare(helper, plugins, output):
     plugins = plugins.resolve(strict=True)
     output = output.absolute()
     sources = [helper] + [plugins / 'imageformats' / name for name in
-                         ('libqgif.so', 'libqjpeg.so', 'libqtiff.so', 'libqwebp.so')]
+                         ('libqgif.so', 'libqjpeg.so', 'libqtiff.so', 'libqwebp.so', 'kimg_avif.so', 'kimg_heif.so')]
     env = {'PATH': '/usr/bin', 'LANG': 'C', 'LC_ALL': 'C'}
     files = {helper: 'usr/libexec/holonight-images-helper'}
     for path in sources[1:]:
@@ -82,8 +82,8 @@ def prepare(helper, plugins, output):
         data = (json.dumps(manifest, indent=2) + '\n').encode()
         if len(data) > 65536:
             raise ValueError('manifest exceeds runtime bound')
-        if len(records) + 1 > 128 or sum(r['size'] for r in records.values()) + len(data) > 128 * 1024 * 1024:
-            raise ValueError('runtime exceeds 128 files or 128 MiB including manifest')
+        if len(records) + 1 > 128 or sum(r['size'] for r in records.values()) + len(data) > 144 * 1024 * 1024:
+            raise ValueError('runtime exceeds 128 files or 144 MiB including manifest')
         (stage / 'manifest.json').write_bytes(data)
         (stage / 'manifest.json').chmod(0o644)
         libc = ctypes.CDLL(None, use_errno=True)

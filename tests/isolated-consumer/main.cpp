@@ -13,6 +13,7 @@
 #include <print>
 #include <stdexcept>
 using namespace HolonightImages;
+void checkStillImages(const IsolatedClient& client, const QString& fixtures, const Limits& limits);
 void verifyGifInventory(const QString& runtime);
 void checkGifSession(const QString& runtime, const QString& fixtures, const QString& managedRoot);
 namespace {
@@ -73,6 +74,7 @@ int main(int argc, char** argv) {
               "protected SVG render failed");
     }
     IsolatedClient client(arguments[1]);
+    checkStillImages(client, arguments[2] + "/still", limits);
     qint64 total = 0;
     qint64 peak = 0;
     qint64 startup = 0;
