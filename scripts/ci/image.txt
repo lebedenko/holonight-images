@@ -1,1 +1,1 @@
-ghcr.io/lebedenko/holonight-deps@sha256:4cac933ca9af9da592d8dfd761d57558f5bad2aca7baaf963e847b36f42c73ea
+ghcr.io/lebedenko/holonight-deps@sha256:461c4a9a7c08bc3052c9c1deb03d784552d622d1f714cf6c07dfaa6614cf352b
