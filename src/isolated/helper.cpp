@@ -54,32 +54,36 @@ bool transactionCommand(const QJsonObject& record, const Request& request, qint6
   }
   return retained;
 }
+Reply renderViewport(const Request& request, const QByteArray& bytes, const std::atomic_bool& cancelled) {
+  Reply reply;
+  QSvgRenderer renderer;
+  reply.svg.inspection = prepareSvg(renderer, bytes, cancelled, SvgAnimation::Disabled);
+  if (reply.svg.inspection.outcome != Outcome::Success) {
+    return reply;
+  }
+  QImage image(request.options.bound, QImage::Format_ARGB32_Premultiplied);
+  if (image.isNull()) {
+    reply.svg.inspection.outcome = Outcome::ResourceLimit;
+    return reply;
+  }
+  image.fill(Qt::transparent);
+  {
+    QPainter painter(&image);
+    const auto& transform = request.document_to_device;
+    painter.setRenderHint(QPainter::SmoothPixmapTransform, std::hypot(transform.m11(), transform.m12()) < 1);
+    painter.setWorldTransform(transform);
+    renderer.render(&painter, QRectF(QPointF{}, reply.svg.inspection.facts.documentSize));
+  }
+  reply.svg.image = std::move(image);
+  return reply;
+}
 Reply execute(const Request& request, QByteArray& bytes, bool cachedPng) {
   QBuffer device(&bytes);
   device.open(QIODevice::ReadOnly);
   const std::atomic_bool cancelled{false};
   Reply reply;
   if (request.operation == Operation::SvgViewport) {
-    QSvgRenderer renderer;
-    reply.svg.inspection = prepareSvg(renderer, bytes, cancelled, SvgAnimation::Disabled);
-    if (reply.svg.inspection.outcome != Outcome::Success) {
-      return reply;
-    }
-    QImage image(request.options.bound, QImage::Format_ARGB32_Premultiplied);
-    if (image.isNull()) {
-      reply.svg.inspection.outcome = Outcome::ResourceLimit;
-      return reply;
-    }
-    image.fill(Qt::transparent);
-    {
-      QPainter painter(&image);
-      const auto& transform = request.documentToDevice;
-      painter.setRenderHint(QPainter::SmoothPixmapTransform, std::hypot(transform.m11(), transform.m12()) < 1);
-      painter.setWorldTransform(transform);
-      renderer.render(&painter, QRectF(QPointF{}, reply.svg.inspection.facts.documentSize));
-    }
-    reply.svg.image = std::move(image);
-    return reply;
+    return renderViewport(request, bytes, cancelled);
   }
   if (request.operation == Operation::Svg) {
     reply.svg = HolonightImages::rasterizeSvg(

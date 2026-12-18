@@ -189,9 +189,11 @@ IsolatedResult<SvgRenderResult> IsolatedClient::rasterizeSvgViewport(QIODevice& 
   limits.decodedBytes = options.outputBytes;
   return run<SvgRenderResult>(
       runtimeDirectory_, source,
-      {.operation = Isolation::Operation::SvgViewport,
-       .options = {.limits = limits, .bound = options.bound},
-       .documentToDevice = documentToDevice},
+      {
+          .operation = Isolation::Operation::SvgViewport,
+          .options = {.limits = limits, .bound = options.bound},
+          .document_to_device = documentToDevice,
+      },
       cancelled, [](Isolation::Reply reply) { return std::move(reply.svg); }, {}, generation_);
 }
 IsolatedResult<SvgRenderResult> IsolatedClient::svgSourceTransaction(QIODevice& source, qint64 inputBytes,

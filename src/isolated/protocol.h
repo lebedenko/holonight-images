@@ -20,7 +20,7 @@ struct Request {
   Operation operation = Operation::Inspect;
   DecodeOptions options;
   bool metadata{};
-  QTransform documentToDevice{};
+  QTransform document_to_device{};
 };
 bool validViewport(const Request& request);
 struct Reply {

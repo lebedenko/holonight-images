@@ -20,6 +20,19 @@ spec.loader.exec_module(quality)
 
 
 class QualityTests(unittest.TestCase):
+    def test_owned_includes_nested_build_sources(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            subprocess.run(['git', 'init', '-q', tmp], check=True)
+            sources = ['src/build/source.cpp', 'tests/build/test.cpp', 'build/generated.cpp']
+            for name in sources:
+                path = root / name
+                path.parent.mkdir(parents=True, exist_ok=True)
+                path.touch()
+            subprocess.run(['git', 'add', *sources], cwd=root, check=True)
+            with patch.object(quality, 'ROOT', root):
+                self.assertEqual(quality.owned({'.cpp'}), [root / name for name in sources[:2]])
+
     def test_translation_and_identity(self):
         with tempfile.TemporaryDirectory(prefix='quality spaces ') as tmp:
             root = Path(tmp)

@@ -23,7 +23,9 @@ def owned(suffixes):
     names = subprocess.check_output(['git', 'ls-files', '-z', '--cached', '--others', '--exclude-standard'], cwd=ROOT)
     return sorted({ROOT / name for name in names.decode().split('\0') if name
                    and Path(name).suffix in suffixes and (ROOT / name).is_file()
-                   and not set(Path(name).parts) & {'third_party', 'vendor', 'docs', '.serena', 'tooling', 'build'}})
+                   and not set(Path(name).parts) & {'third_party', 'vendor', 'docs', '.serena', 'tooling'}
+                   # Only the top-level build tree is generated; src/build and tests/build are sources.
+                   and Path(name).parts[0] != 'build'})
 
 
 def entry_directory(entry, database):

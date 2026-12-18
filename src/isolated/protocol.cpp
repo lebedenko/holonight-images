@@ -8,6 +8,7 @@
 #include <QJsonDocument>
 #include <QtEndian>
 
+#include <algorithm>
 #include <array>
 #include <cmath>
 #include <cstring>
@@ -260,18 +261,14 @@ int pixelDepth(int format) {
 }
 bool validViewport(const Request& request) {
   const auto size = request.options.bound;
-  const auto& matrix = request.documentToDevice;
+  const auto& matrix = request.document_to_device;
   if (size.isEmpty() || size.width() > 16384 || size.height() > 16384 ||
       static_cast<qint64>(size.width()) * size.height() > request.options.limits.decodedBytes / 4 ||
       matrix.m13() != 0 || matrix.m23() != 0 || matrix.m33() != 1 || !matrix.isInvertible()) {
     return false;
   }
-  for (const auto value : {matrix.m11(), matrix.m12(), matrix.m21(), matrix.m22(), matrix.dx(), matrix.dy()}) {
-    if (!std::isfinite(value) || std::abs(value) > 1048576) {
-      return false;
-    }
-  }
-  return true;
+  const std::array values{matrix.m11(), matrix.m12(), matrix.m21(), matrix.m22(), matrix.dx(), matrix.dy()};
+  return std::ranges::all_of(values, [](auto value) { return std::isfinite(value) && std::abs(value) <= 1048576; });
 }
 QJsonObject requestControl(const Request& request, qint64 bytes) {
   const auto& limits = request.options.limits;
@@ -287,7 +284,7 @@ QJsonObject requestControl(const Request& request, qint64 bytes) {
         {"height", request.options.bound.height()},
     };
     if (request.operation == Operation::SvgViewport) {
-      const auto& matrix = request.documentToDevice;
+      const auto& matrix = request.document_to_device;
       record["transform"] =
           QJsonArray{matrix.m11(), matrix.m12(), matrix.m21(), matrix.m22(), matrix.dx(), matrix.dy()};
     }
@@ -331,8 +328,8 @@ Request parseRequest(const QJsonObject& record, qint64& bytes) {
       for (const auto value : values) {
         require(value.isDouble());
       }
-      request.documentToDevice = QTransform(values[0].toDouble(), values[1].toDouble(), values[2].toDouble(),
-                                            values[3].toDouble(), values[4].toDouble(), values[5].toDouble());
+      request.document_to_device = QTransform(values[0].toDouble(), values[1].toDouble(), values[2].toDouble(),
+                                              values[3].toDouble(), values[4].toDouble(), values[5].toDouble());
       require(validViewport(request));
     }
     require(request.operation != Operation::SvgRender || bytes == 0);
