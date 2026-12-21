@@ -29,7 +29,7 @@ QByteArray fileBytes(const QString& path, qint64 limit = controlCeiling) {
 }  // namespace
 // Keep the ordered security/lifecycle checks together for auditing.
 // NOLINTNEXTLINE(readability-function-cognitive-complexity)
-QStringList verifyRuntime(const QString& root, bool* svgCachedPng, bool* svgViewport) {
+QStringList verifyRuntime(const QString& root, bool* svgCachedPng, bool* svgViewport, bool* linked) {
   if (!QDir::isAbsolutePath(root) || QFileInfo(root).isSymLink()) {
     throw ProtocolError("runtime must be an explicit absolute directory");
   }
@@ -55,6 +55,8 @@ QStringList verifyRuntime(const QString& root, bool* svgCachedPng, bool* svgView
   if (svgViewport != nullptr) {
     *svgViewport = manifest.contains("svgViewport");
   }
+  if (manifest.contains("svgLinkedResources")) integer(manifest, "svgLinkedResources", 1, 1);
+  if (linked) *linked = manifest.contains("svgLinkedResources");
   if (!manifest["files"].isArray()) {
     throw ProtocolError("runtime inventory missing");
   }

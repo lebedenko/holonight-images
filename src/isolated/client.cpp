@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "../device.h"
+#include "../linked-names.h"
 #include "capture.h"
 #include "runtime.h"
 
@@ -37,11 +38,12 @@ IsolatedResult<T> run(const QString& runtime, QIODevice& source, const Isolation
     result.runtime = RuntimeStatus::Cancelled;
     return result;
   }
-  if constexpr (std::is_same_v<T, SvgRenderResult>) {
-    if ((request.operation == Isolation::Operation::Svg && request.options.bound.isEmpty()) || limits.inputBytes <= 0 ||
-        limits.inputBytes > Isolation::svgInputCeiling || limits.decodedBytes <= 0 ||
+  if constexpr (std::is_same_v<T, SvgRenderResult> || std::is_same_v<T, SvgResourceDiscovery>) {
+    if (((request.operation == Isolation::Operation::Svg || request.operation == Isolation::Operation::LinkedSvg) &&
+         request.options.bound.isEmpty()) ||
+        limits.inputBytes <= 0 || limits.inputBytes > Isolation::svgInputCeiling || limits.decodedBytes <= 0 ||
         limits.decodedBytes > Isolation::byteCeiling ||
-        (request.operation == Isolation::Operation::SvgViewport && !Isolation::validViewport(request))) {
+        (Isolation::isViewport(request.operation) && !Isolation::validViewport(request))) {
       return local(Outcome::ResourceLimit);
     }
   } else if (!valid(limits) || limits.inputBytes > Isolation::byteCeiling ||
@@ -66,6 +68,28 @@ IsolatedResult<T> run(const QString& runtime, QIODevice& source, const Isolation
   }
   if (captured.outcome == Isolation::CaptureOutcome::ResourceLimit) {
     return local(Outcome::ResourceLimit);
+  }
+  if (Isolation::isLinked(request.operation)) {
+    if (request.resources.size() > 256) return local(Outcome::ResourceLimit);
+    for (auto it = request.resources.keyBegin(); it != request.resources.keyEnd(); ++it) {
+      if (it->size() > 1024 || it->toUtf8().size() > 1024) return local(Outcome::ResourceLimit);
+    }
+    if (!validLinkedNames(request.resources.keys())) {
+      auto rejected = local(Outcome::Unsupported);
+      if constexpr (std::is_same_v<T, SvgRenderResult>)
+        rejected.result->inspection.resourceReason = SvgResourceReason::ExternalReference;
+      return rejected;
+    }
+    qint64 remaining = Isolation::byteCeiling - captured.bytes.size();
+    for (const auto& resource : request.resources) {
+      if (resource.size() > remaining) return local(Outcome::ResourceLimit);
+      remaining -= resource.size();
+    }
+    try {
+      Isolation::frame(Isolation::requestControl(request, captured.bytes.size()));
+    } catch (const Isolation::ProtocolError&) {
+      return local(Outcome::ResourceLimit);
+    }
   }
   auto wireRequest = request;
   if (wireRequest.options.bound.isEmpty()) {
@@ -193,6 +217,47 @@ IsolatedResult<SvgRenderResult> IsolatedClient::rasterizeSvgViewport(QIODevice& 
           .operation = Isolation::Operation::SvgViewport,
           .options = {.limits = limits, .bound = options.bound},
           .document_to_device = documentToDevice,
+      },
+      cancelled, [](Isolation::Reply reply) { return std::move(reply.svg); }, {}, generation_);
+}
+IsolatedResult<SvgResourceDiscovery> IsolatedClient::discoverSvgResources(QIODevice& source,
+                                                                          const std::atomic_bool& cancelled) const {
+  Limits limits{};
+  limits.inputBytes = Isolation::svgInputCeiling;
+  limits.decodedBytes = Isolation::byteCeiling;
+  return run<SvgResourceDiscovery>(
+      runtimeDirectory_, source,
+      {.operation = Isolation::Operation::SvgDiscover, .options = {.limits = limits, .bound = {}}}, cancelled,
+      [](Isolation::Reply reply) { return std::move(reply.discovery); }, {}, generation_);
+}
+IsolatedResult<SvgRenderResult> IsolatedClient::rasterizeLinkedSvg(QIODevice& source, const SvgResources& resources,
+                                                                   const IsolatedSvgRenderOptions& options,
+                                                                   const std::atomic_bool& cancelled) const {
+  Limits limits{};
+  limits.inputBytes = options.inputBytes;
+  limits.decodedBytes = options.outputBytes;
+  return run<SvgRenderResult>(
+      runtimeDirectory_, source,
+      {.operation = Isolation::Operation::LinkedSvg,
+       .options = {.limits = limits, .bound = options.bound},
+       .resources = resources},
+      cancelled, [](Isolation::Reply reply) { return std::move(reply.svg); }, {}, generation_);
+}
+IsolatedResult<SvgRenderResult> IsolatedClient::rasterizeLinkedSvgViewport(QIODevice& source,
+                                                                           const SvgResources& resources,
+                                                                           const IsolatedSvgRenderOptions& options,
+                                                                           const QTransform& documentToDevice,
+                                                                           const std::atomic_bool& cancelled) const {
+  Limits limits{};
+  limits.inputBytes = options.inputBytes;
+  limits.decodedBytes = options.outputBytes;
+  return run<SvgRenderResult>(
+      runtimeDirectory_, source,
+      {
+          .operation = Isolation::Operation::LinkedViewport,
+          .options = {.limits = limits, .bound = options.bound},
+          .document_to_device = documentToDevice,
+          .resources = resources,
       },
       cancelled, [](Isolation::Reply reply) { return std::move(reply.svg); }, {}, generation_);
 }

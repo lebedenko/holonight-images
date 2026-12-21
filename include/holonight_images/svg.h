@@ -17,6 +17,7 @@ enum class SvgResourceReason {
   EntityDeclaration,
   UnsupportedCss,
   InvalidEmbeddedImage,
+  FontUnavailable,  // Linked SVG workers have no GUI font database.
 };
 enum class SvgAnimation { Disabled, Enabled };
 struct SvgFacts {

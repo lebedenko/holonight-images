@@ -41,6 +41,7 @@ def main():
                     raise RuntimeError('protected fixture staging failed')
                 env = dict(os.environ, HN_GIF_TEST_MANAGED=root)
                 subprocess.run([args.consumer, args.relocated_runtime, args.fixtures], env=env, check=True)
+                subprocess.run([args.consumer.with_name("linked-consumer"), Path(root) / "production"], check=True)
             finally:
                 staging.stdin.close()
             if staging.wait() != 0:

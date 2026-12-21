@@ -16,6 +16,7 @@ target_link_libraries(svg-without-image-plugin-test PRIVATE HolonightImages::Ima
 add_test(NAME svg-without-image-plugin COMMAND svg-without-image-plugin-test)
 
 if(HOLONIGHT_IMAGES_ISOLATED)
+  add_test(NAME isolated-linked-wire COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/linked-wire.py $<TARGET_FILE:holonight-images-helper> ${CMAKE_CURRENT_BINARY_DIR}/fixtures)
   add_test(NAME isolated-svg-viewport-wire COMMAND ${Python3_EXECUTABLE}
     ${PROJECT_SOURCE_DIR}/experiments/svg-viewport/test_wire.py $<TARGET_FILE:holonight-images-helper>)
   add_test(NAME isolated-gif-worker COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/gif-worker-test.py

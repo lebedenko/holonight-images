@@ -1,7 +1,9 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "../src/isolated/gif-protocol.h"
 #include "../src/isolated/protocol.h"
+#include "../src/svg_p.h"
 
+#include <QBuffer>
 #include <QColorSpace>
 #include <QJsonArray>
 
@@ -256,4 +258,84 @@ TEST(SvgProtocol, ValidatesControlsBeforeReadingPixels) {
   EXPECT_EQ(replyPayloadSize(error, command), 0);
   EXPECT_TRUE(pixels.isEmpty());
   EXPECT_EQ(parseReply(error, pixels, command).svg.inspection.resourceReason, SvgResourceReason::LocalImageReference);
+}
+
+TEST(LinkedSvg, ValidatesAggregateAndDiscoveryReplies) {
+  auto command = request;
+  command.operation = Operation::LinkedSvg;
+  command.options.bound = {1, 1};
+  auto record = requestControl(command, 1);
+  qint64 size = 0;
+  auto entry = QJsonObject{{"name", "a"}, {"bytes", byteCeiling - 1}};
+  record["resources"] = QJsonArray{entry};
+  EXPECT_NO_THROW(parseRequest(record, size));
+  record["bytes"] = 2;
+  EXPECT_THROW(parseRequest(record, size), ProtocolError);
+  command.operation = Operation::SvgDiscover;
+  Reply reply;
+  reply.discovery.outcome = Outcome::Success;
+  QByteArray data;
+  auto control = replyControl(reply, command.operation, data);
+  for (auto names : {QJsonArray{"a", "a"}, QJsonArray{"a", "a/b"}, QJsonArray{"../a"}, QJsonArray{1}}) {
+    control["names"] = names;
+    EXPECT_THROW(parseReply(control, {}, command), ProtocolError);
+  }
+  control["names"] = QJsonArray{"a"};
+  control["outcome"] = int(Outcome::ResourceLimit);
+  EXPECT_THROW(parseReply(control, {}, command), ProtocolError);
+  control["outcome"] = int(Outcome::Success);
+  control["bytes"] = 1;
+  EXPECT_THROW(parseReply(control, "a", command), ProtocolError);
+}
+
+TEST(LinkedSvg, ExactControlAndViewportCeilings) {
+  QJsonObject control{{"text", ""}};
+  const auto space = controlCeiling - (frame(control).size() - 4);
+  control["text"] = QString(space, 'a');
+  EXPECT_EQ(frame(control).size(), controlCeiling + 4);
+  control["text"] = QString(space + 1, 'a');
+  EXPECT_THROW(frame(control), ProtocolError);
+  auto command = request;
+  command.operation = Operation::LinkedViewport;
+  command.options.limits.decodedBytes = byteCeiling;
+  command.options.bound = {8192, 8192};
+  EXPECT_TRUE(validViewport(command));
+  command.options.bound = {8192, 8193};
+  EXPECT_FALSE(validViewport(command));
+}
+
+TEST(LinkedSvg, RepeatedReferencesChargeDecodedAndSerializedBytes) {
+  auto encode = [](int side) {
+    QImage image(side, side, QImage::Format_ARGB32);
+    image.fill(Qt::red);
+    QBuffer buffer;
+    buffer.open(QIODevice::WriteOnly);
+    image.save(&buffer, "PNG");
+    return buffer.data();
+  };
+  const QByteArray source = "<svg>" + QByteArray("<image href='a'/>").repeated(256) + "</svg>";
+  QStringList names;
+  SvgResources resources;
+  auto prepare = [&](QByteArray& doc) { return prepareLinkedSvg(doc, names, &resources).outcome; };
+  resources["a"] = encode(512);
+  auto doc = source;
+  ASSERT_EQ(prepare(doc), Outcome::Success);
+  resources["a"] = encode(513);
+  doc = source;
+  EXPECT_EQ(prepare(doc), Outcome::ResourceLimit);
+  // Determine the serializer overhead independently of Qt's XML declaration.
+  auto& data = resources["a"];
+  data = encode(1);
+  doc = source;
+  ASSERT_EQ(prepare(doc), Outcome::Success);
+  auto overhead = doc.size() - 256 * data.toBase64().size();
+  auto groups = (byteCeiling - overhead) / (4 * 256);
+  data.append(QByteArray(groups * 3 - data.size(), ' '));
+  auto padding = byteCeiling - overhead - groups * 4 * 256;
+  auto sized = [&](qsizetype extra) { return QByteArray("<svg>") + QByteArray(padding + extra, ' ') + source.mid(5); };
+  doc = sized(1);
+  EXPECT_EQ(prepare(doc), Outcome::ResourceLimit);
+  doc = sized(0);
+  ASSERT_EQ(prepare(doc), Outcome::Success);
+  EXPECT_EQ(doc.size(), byteCeiling);
 }

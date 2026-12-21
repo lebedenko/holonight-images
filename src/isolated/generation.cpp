@@ -77,6 +77,7 @@ struct GenerationLease::State {
   QString directory;
   QStringList binds;
   bool svg_cached_png = false;
+  bool linked = false;
   bool svg_viewport = false;
   std::shared_ptr<std::atomic_bool> disabled;
   ~State() {
@@ -99,6 +100,7 @@ void GenerationAccess::disable(const GenerationLease& lease) {
     lease.state_->disabled->store(true);
   }
 }
+bool GenerationAccess::linked(const GenerationLease& lease) { return lease.state_->linked; }
 bool GenerationAccess::svgViewport(const GenerationLease& lease) { return lease.state_->svg_viewport; }
 bool GenerationAccess::svgCachedPng(const GenerationLease& lease) { return lease.state_->svg_cached_png; }
 QStringList GenerationAccess::binds(const GenerationLease& lease) {
@@ -154,8 +156,8 @@ bool RuntimeOwner::refresh() {
     const auto directory = state_->directory + "/generations/" + QString::fromLatin1(name);
     Isolation::verifyProtectedRuntime(directory);
     bool svgCachedPng = false;
-    bool svgViewport = false;
-    auto binds = Isolation::verifyRuntime(directory, &svgCachedPng, &svgViewport);
+    bool svgViewport = false, linked = false;
+    auto binds = Isolation::verifyRuntime(directory, &svgCachedPng, &svgViewport, &linked);
     QFile manifest(directory + "/manifest.json");
     if (!manifest.open(QIODevice::ReadOnly)) {
       throw Isolation::ProtocolError("generation manifest unavailable");
@@ -180,6 +182,7 @@ bool RuntimeOwner::refresh() {
     lease.state_->disabled = state_->disabled;
     lease.state_->directory = directory;
     lease.state_->svg_cached_png = svgCachedPng;
+    lease.state_->linked = linked;
     lease.state_->svg_viewport = svgViewport;
     lease.state_->binds = std::move(binds);
     lease.state_->descriptor = generation.release();

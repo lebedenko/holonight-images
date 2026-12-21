@@ -171,7 +171,7 @@ std::optional<int> transactionFault(QFile& input, QFile& out, const QJsonObject&
 }
 
 int svgFault(const QByteArray& mode, QFile& out) {
-  if (mode == "svg-cancel") {
+  if (mode == "svg-cancel" || mode == "linked-cancel") {
     // The request payload has been read in full. Keep stdout empty until cancellation.
     // NOLINTNEXTLINE(cppcoreguidelines-pro-type-vararg)
     prctl(PR_SET_NAME, "hn-test-ready");
@@ -249,6 +249,11 @@ int oneShotFault(QFile& input, QFile& out) {
   if (request.operation == Operation::SvgInspect) {
     return svgTransactionFault(input, out, mode);
   }
+  if (request.operation == Operation::LinkedSvg) {
+    for (auto length : request.lengths) read(input, length);
+    if (mode == "linked-exit") return 93;
+    return svgFault(mode, out);
+  }
   if (request.operation == Operation::Svg) {
     return svgFault(mode, out);
   }
@@ -313,7 +318,8 @@ int main(int argc, char** argv) {
     return 71;
   }
   QCoreApplication app(argc, argv);
-  if (argc == 2 && (QByteArray(arguments[1]) == "--session-protocol-version" ||
+  if (argc == 2 && (QByteArray(arguments[1]) == "--svg-linked-resources-version" ||
+                    QByteArray(arguments[1]) == "--session-protocol-version" ||
                     QByteArray(arguments[1]) == "--gif-protocol-version")) {
     std::fputs("1\n", stdout);
     return 0;

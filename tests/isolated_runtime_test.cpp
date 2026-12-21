@@ -69,9 +69,14 @@ void checkSvgFaults(const IsolatedClient& fault) {
   auto svgRequest = [&](QByteArray bytes) {
     QBuffer source(&bytes);
     source.open(QIODevice::ReadOnly);
+    if (bytes == "backpressure" || bytes.startsWith("linked-")) {
+      return fault.rasterizeLinkedSvg(source,
+                                      {{"asset", QByteArray(bytes == "backpressure" ? 8 * 1024 * 1024 : 64, 'x')}},
+                                      {.bound = {1, 1}}, cancelled);
+    }
     return fault.rasterizeSvg(source, {.bound = {1, 1}}, cancelled);
   };
-  for (const auto* mode : {"svg-bad-count", "svg-bad-stride"}) {
+  for (const auto* mode : {"svg-bad-count", "svg-bad-stride", "linked-exit", "linked-wrong-operation"}) {
     const auto result = svgRequest(mode);
     require(result.runtime == RuntimeStatus::ProtocolFailure && !result.result,
             "malformed SVG header read pixels or failed cleanup");
@@ -95,7 +100,8 @@ void checkSvgFaults(const IsolatedClient& fault) {
     require(diagnostic["cleanup"].toObject()["verified"].toBool(), "missing SVG transaction fault cleanup proof");
     std::println("{}: {}", mode, result.diagnostic.toStdString());
   }
-  {
+  for (auto mode : {"svg-cancel", "linked-cancel", "backpressure"}) {
+    cancelled = false;
     QString group;
     std::jthread cancel([&](const std::stop_token& stop) {
       QElapsedTimer clock;
@@ -109,7 +115,7 @@ void checkSvgFaults(const IsolatedClient& fault) {
         QThread::msleep(1);
       }
     });
-    const auto result = svgRequest("svg-cancel");
+    const auto result = svgRequest(mode);
     cancel.request_stop();
     cancel.join();
     require(!group.isEmpty() && empty(group), "SVG cancellation scope not observed and emptied");

@@ -82,10 +82,24 @@ Reply execute(const Request& request, QByteArray& bytes, bool cachedPng) {
   device.open(QIODevice::ReadOnly);
   const std::atomic_bool cancelled{false};
   Reply reply;
-  if (request.operation == Operation::SvgViewport) {
+  if (isLinked(request.operation)) {
+    auto& d = reply.discovery;
+    const bool discover = request.operation == Operation::SvgDiscover;
+    auto inspection = prepareLinkedSvg(bytes, d.names, discover ? nullptr : &request.resources);
+    if (discover) {
+      d.outcome = inspection.outcome;
+      d.resourceReason = inspection.resourceReason;
+      return reply;
+    }
+    if (inspection.outcome != Outcome::Success) {
+      reply.svg.inspection = inspection;
+      return reply;
+    }
+  }
+  if (isViewport(request.operation)) {
     return renderViewport(request, bytes, cancelled);
   }
-  if (request.operation == Operation::Svg) {
+  if (request.operation == Operation::Svg || request.operation == Operation::LinkedSvg) {
     reply.svg = HolonightImages::rasterizeSvg(
         bytes, {.bound = request.options.bound, .outputBytes = request.options.limits.decodedBytes}, cancelled);
     return reply;
@@ -195,7 +209,7 @@ int serve(QFile& input, QFile& output, bool session = false, int transaction_id 
         throw ProtocolError("session requires source transaction");
       }
     }
-    const auto request = parseRequest(record, count);
+    auto request = parseRequest(record, count);
     if (sequence == 0) {
       transaction = record.contains("transactionVersion");
     }
@@ -205,6 +219,8 @@ int serve(QFile& input, QFile& output, bool session = false, int transaction_id 
       sourceDecoded = retained;
     }
     auto bytes = retained ? retainedBytes : readExact(input, count);
+    for (auto [name, length] : request.lengths.asKeyValueRange())
+      request.resources.insert(name, readExact(input, length));
     if (transaction && sequence == 0) {
       retainedBytes = bytes;
     }
@@ -262,7 +278,8 @@ int main(int argc, char** argv) {
     std::fputs("1\n", stdout);
     return 0;
   }
-  if (argc == 2 && QByteArray(arguments[1]) == "--svg-viewport-version") {
+  if (argc == 2 && (QByteArray(arguments[1]) == "--svg-linked-resources-version" ||
+                    QByteArray(arguments[1]) == "--svg-viewport-version")) {
     std::fputs("1\n", stdout);
     return 0;
   }

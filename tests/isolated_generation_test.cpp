@@ -70,6 +70,7 @@ class ProtectedGeneration : public testing::Test {
         {"sessionProtocol", 1},
         {"gifProtocol", 1},
         {"svgProtocol", Isolation::svgProtocol},
+        {"svgLinkedResources", 1},
     };
     if (omitted != nullptr) {
       record.remove(omitted);
@@ -99,6 +100,22 @@ class ProtectedGeneration : public testing::Test {
     select(first);
   }
 };
+TEST_F(ProtectedGeneration, LinkedCapabilityTravelsWithLeaseAcrossRollback) {
+  RuntimeOwner owner(base);
+  const auto active = owner.acquire();
+  ASSERT_TRUE(active);
+  EXPECT_TRUE(GenerationAccess::linked(active));
+  select(create("older", "svgLinkedResources"));
+  ASSERT_TRUE(owner.refresh());
+  auto older = owner.acquire();
+  ASSERT_TRUE(older);
+  EXPECT_FALSE(GenerationAccess::linked(older));
+  EXPECT_TRUE(GenerationAccess::linked(active));
+  select(first);
+  ASSERT_TRUE(owner.refresh());
+  EXPECT_TRUE(GenerationAccess::linked(owner.acquire()));
+  EXPECT_FALSE(GenerationAccess::linked(older));
+}
 TEST_F(ProtectedGeneration, SharesLeaseUntilLastCopyAndPinsAcrossRefresh) {
   RuntimeOwner owner(base);
   auto held = owner.acquire();

@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #pragma once
-
+#include <QMap>
 #include <QTransform>
 
 #include <functional>
@@ -176,6 +176,13 @@ class GifSession {
   class State;
   std::unique_ptr<State> state_;
 };
+// Captured raster payloads keyed by the exact relative names returned by discovery.
+using SvgResources = QMap<QString, QByteArray>;
+struct SvgResourceDiscovery {
+  Outcome outcome = Outcome::Damaged;
+  SvgResourceReason resourceReason = SvgResourceReason::None;
+  QStringList names;  // Unique in first-use order and empty on failure.
+};
 // Static rendering requires a positive bound. Both byte ceilings may be lowered.
 struct IsolatedSvgRenderOptions {
   QSize bound;
@@ -210,6 +217,16 @@ class IsolatedClient {
   IsolatedResult<DecodeResult> decode(QIODevice& source, const DecodeOptions& options,
                                       const std::atomic_bool& cancelled) const;
 
+  // Use the same retained source for discovery and rendering. Each render
+  // independently checks the exact resource set before loading Qt SVG.
+  IsolatedResult<SvgResourceDiscovery> discoverSvgResources(QIODevice& source, const std::atomic_bool& cancelled) const;
+  IsolatedResult<SvgRenderResult> rasterizeLinkedSvg(QIODevice& source, const SvgResources& resources,
+                                                     const IsolatedSvgRenderOptions& options,
+                                                     const std::atomic_bool& cancelled) const;
+  IsolatedResult<SvgRenderResult> rasterizeLinkedSvgViewport(QIODevice& source, const SvgResources& resources,
+                                                             const IsolatedSvgRenderOptions& options,
+                                                             const QTransform& documentToDevice,
+                                                             const std::atomic_bool& cancelled) const;
   IsolatedResult<SvgRenderResult> rasterizeSvg(QIODevice& source, const IsolatedSvgRenderOptions& options,
                                                const std::atomic_bool& cancelled) const;
 

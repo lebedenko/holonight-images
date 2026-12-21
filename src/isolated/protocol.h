@@ -13,7 +13,20 @@ constexpr qint64 controlCeiling = 65536;
 struct ProtocolError : std::runtime_error {
   using std::runtime_error::runtime_error;
 };
-enum class Operation : unsigned char { Inspect, Metadata, Decode, Svg, SvgInspect, SvgRender, SvgViewport };
+enum class Operation : unsigned char {
+  Inspect,
+  Metadata,
+  Decode,
+  Svg,
+  SvgInspect,
+  SvgRender,
+  SvgViewport,
+  SvgDiscover,
+  LinkedSvg,
+  LinkedViewport
+};
+constexpr bool isViewport(Operation op) { return op == Operation::SvgViewport || op == Operation::LinkedViewport; }
+constexpr bool isLinked(Operation op) { return op >= Operation::SvgDiscover; }
 constexpr int svgProtocol = 2;
 constexpr bool isSvg(Operation operation) { return operation >= Operation::Svg; }
 struct Request {
@@ -21,6 +34,8 @@ struct Request {
   DecodeOptions options;
   bool metadata{};
   QTransform document_to_device{};
+  SvgResources resources{};
+  QMap<QString, qint64> lengths{};
 };
 bool validViewport(const Request& request);
 struct Reply {
@@ -28,6 +43,7 @@ struct Reply {
   MetadataResult metadata;
   DecodeResult decoded;
   SvgRenderResult svg;
+  SvgResourceDiscovery discovery{};
 };
 QJsonObject requestControl(const Request& request, qint64 bytes);
 Request parseRequest(const QJsonObject& record, qint64& bytes);

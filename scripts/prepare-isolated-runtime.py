@@ -71,7 +71,8 @@ def prepare(helper, plugins, output):
             if capability.returncode != 0 or capability.stdout != f'{protocol}\n'.encode():
                 raise ValueError(f'helper must support {name} protocol {protocol}')
             manifest[f'{name}Protocol'] = protocol
-        for probe, name in (('cached-png', 'svgCachedPng'), ('viewport', 'svgViewport')):
+        for probe, name in (('cached-png', 'svgCachedPng'), ('viewport', 'svgViewport'),
+                            ('linked-resources', 'svgLinkedResources')):
             capability = subprocess.run([executable, f'--svg-{probe}-version'], input=b'',
                                         capture_output=True, timeout=5, check=False)
             if capability.returncode == 0 and capability.stdout == b'1\n':

@@ -218,3 +218,39 @@ The installed package exports `HolonightImages_RUNTIME_DIRECTORY`, resolved rela
 to the selected package prefix, for consumers constructing an `IsolatedClient`.
 After staging or relocating the prefix, select the new package and pass this value
 explicitly. Consumer deployment defaults must not embed a temporary DESTDIR.
+
+### Linked SVG resources
+
+Link the installed `HolonightImages::Isolated` target. Pass the runtime directory
+and keep a single captured SVG buffer across discovery and rendering. In this
+example `captureBeneath` is a consumer callback returning
+`std::optional<HolonightImages::SvgResources>`. It opens validated names relative
+to a retained directory descriptor and checks for observed file changes.
+
+```cpp
+#include <QBuffer>
+#include <holonight_images/isolated.h>
+
+QImage preview(const QString& runtime, QByteArray capturedSvg,
+               const std::atomic_bool& cancelled, auto captureBeneath) {
+  using namespace HolonightImages;
+  IsolatedClient client(runtime);
+  QBuffer source(&capturedSvg);
+  if (!source.open(QIODevice::ReadOnly)) return {};
+  const auto found = client.discoverSvgResources(source, cancelled);
+  if (found.runtime != RuntimeStatus::Success || !found.result ||
+      found.result->outcome != Outcome::Success) return {};
+  const auto resources = captureBeneath(found.result->names, cancelled);
+  if (!resources) return {};
+  const auto rendered = client.rasterizeLinkedSvg(source, *resources, {.bound = {512, 512}}, cancelled);
+  if (rendered.runtime != RuntimeStatus::Success || !rendered.result ||
+      rendered.result->inspection.outcome != Outcome::Success) return {};
+  return rendered.result->image;
+}
+```
+
+Use `rasterizeLinkedSvgViewport` with the same inputs and a document-to-device
+transform for physical viewport rendering. The [installed test consumer](tests/isolated-consumer/linked.cpp)
+demonstrates descriptor acquisition, retention and repeated rendering. See the
+[linked SVG design](docs/sdd/isolated-linked-svg/DESIGN.md) for limits, supported
+static raster formats, live text restrictions and runtime capabilities.
