@@ -192,6 +192,10 @@ A failed refresh revokes acquisitions without stale fallback. `ReusableSession`
 requires a session-capable lease; successful `SessionResult` proves transaction
 completion acknowledgement while its helper remains alive. Explicit retirement
 verifies terminal cleanup. Worker compromise can persist until recycling.
+Keep the session alive and in place throughout each call. During capture and
+both transaction callbacks, nested transactions and retirement return
+`Unavailable`. The session reports busy through `ready() == false` and
+`idleMemoryBytes() == -1`. Change callbacks only between calls.
 
 Startup and active transactions have separate 15-second deadlines; cleanup has a
 separate five-second budget. Cancellation checks cannot interrupt blocking device

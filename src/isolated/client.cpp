@@ -6,6 +6,7 @@
 
 #include <QElapsedTimer>
 #include <QLoggingCategory>
+#include <QScopeGuard>
 
 #include <type_traits>
 
@@ -306,6 +307,7 @@ IsolatedResult<DecodeResult> IsolatedClient::sourceTransaction(QIODevice& source
 }
 class ReusableSession::State {
  public:
+  bool busy = false;
   GenerationLease lease;
   std::function<void()> transaction_started;
   std::unique_ptr<Isolation::Execution> execution;
@@ -316,6 +318,9 @@ ReusableSession::~ReusableSession() = default;
 ReusableSession::ReusableSession(ReusableSession&&) noexcept = default;
 ReusableSession& ReusableSession::operator=(ReusableSession&&) noexcept = default;
 void ReusableSession::setTransactionStartedCallback(std::function<void()> callback) {
+  if (state_->busy) {
+    return;
+  }
   state_->transaction_started = std::move(callback);
   if (state_->execution) {
     state_->execution->setTransactionStartedCallback(state_->transaction_started);
@@ -330,11 +335,16 @@ SessionLifecycleResult ReusableSession::prepare(const std::atomic_bool& cancelle
   const auto result = state_->execution->prepare(cancelled, true);
   return {.runtime = result.status, .diagnostic = result.diagnostic, .startupMilliseconds = result.startup};
 }
-bool ReusableSession::ready() const { return state_ && state_->execution && state_->execution->ready(); }
+bool ReusableSession::ready() const {
+  return state_ && !state_->busy && state_->execution && state_->execution->ready();
+}
 qint64 ReusableSession::idleMemoryBytes() const { return ready() ? state_->execution->idleMemory() : -1; }
 SessionLifecycleResult ReusableSession::retire() {
   if (!state_ || !state_->execution) {
     return {.runtime = RuntimeStatus::Success, .diagnostic = {}};
+  }
+  if (state_->busy) {
+    return {.runtime = RuntimeStatus::Unavailable, .diagnostic = "session is busy"};
   }
   const auto result = state_->execution->retire();
   return {
@@ -350,6 +360,8 @@ SessionResult<DecodeResult> ReusableSession::sourceTransaction(QIODevice& source
   if (!ready()) {
     return {.runtime = RuntimeStatus::Unavailable, .result = {}, .diagnostic = "session is not ready"};
   }
+  state_->busy = true;
+  const auto reset = qScopeGuard([this] { state_->busy = false; });
   bool completed = false;
   auto result = run<DecodeResult>(
       {}, source,

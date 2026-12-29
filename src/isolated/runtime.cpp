@@ -12,6 +12,7 @@
 #include <QFileInfo>
 #include <QLoggingCategory>
 #include <QProcess>
+#include <QScopeGuard>
 #include <QThread>
 #include <QUuid>
 #include <QtEndian>
@@ -625,10 +626,15 @@ void Execution::setTransactionStartedCallback(std::function<void()> callback) {
 }
 TransportResult Execution::prepare(const std::atomic_bool& cancelled, bool reusable, bool gif, bool svgViewport,
                                    bool linked) {
-  if (state_->prepared || state_->retired) {
+  if (state_->active || state_->prepared || state_->retired) {
     return {.status = RuntimeStatus::Unavailable, .reply = {}, .diagnostic = "execution already prepared or retired"};
   }
+  state_->active = true;
   state_->cancelled = &cancelled;
+  const auto reset = qScopeGuard([this] {
+    state_->cancelled = nullptr;
+    state_->active = false;
+  });
   state_->session = reusable;
   state_->gif = gif;
   state_->attempt([&] {
@@ -640,15 +646,22 @@ TransportResult Execution::prepare(const std::atomic_bool& cancelled, bool reusa
   if (state_->result.status != RuntimeStatus::Success) {
     state_->retire();
   }
-  state_->cancelled = nullptr;
   return state_->result;
 }
 TransportResult Execution::transaction(const Request& request, const QByteArray& input,
                                        const std::atomic_bool& cancelled, const TransactionCoordinator& coordinate,
                                        const SvgCoordinator& coordinateSvg) {
+  if (state_->active) {
+    return {.status = RuntimeStatus::Unavailable, .reply = {}, .diagnostic = "execution is busy"};
+  }
+  state_->active = true;
+  state_->cancelled = &cancelled;
+  const auto reset = qScopeGuard([this] {
+    state_->cancelled = nullptr;
+    state_->active = false;
+  });
   state_->result.reply.reset();
   state_->result.diagnostic.clear();
-  state_->cancelled = &cancelled;
   if (!state_->prepared || state_->retired) {
     state_->result.status = RuntimeStatus::Unavailable;
     state_->result.diagnostic = "session is not ready";
@@ -659,9 +672,7 @@ TransportResult Execution::transaction(const Request& request, const QByteArray&
       state_->retire();
     }
   } else {
-    state_->active = true;
     state_->attempt([&] { state_->transact(request, input, coordinate, coordinateSvg); });
-    state_->active = false;
     if (!state_->session || (state_->result.status != RuntimeStatus::Success &&
                              (state_->result.status != RuntimeStatus::Cancelled || state_->dispatched))) {
       state_->retire();
@@ -670,12 +681,14 @@ TransportResult Execution::transaction(const Request& request, const QByteArray&
   state_->result.elapsed = state_->elapsed.elapsed();
   auto result = state_->result;
   state_->result.reply.reset();
-  state_->cancelled = nullptr;
   return result;
 }
 TransportResult Execution::gifCommand(GifCommand command, const QByteArray& bytes, const Limits& limits,
                                       const GifInfo& info, const std::atomic_bool& cancelled,
                                       std::optional<GifReply>& reply) {
+  if (state_->active) {
+    return {.status = RuntimeStatus::Unavailable, .reply = {}, .diagnostic = "execution is busy"};
+  }
   auto& state = *state_;
   if (!ready()) {
     if (state.result.status == RuntimeStatus::Success) {
@@ -683,8 +696,12 @@ TransportResult Execution::gifCommand(GifCommand command, const QByteArray& byte
     }
     return state.result;
   }
-  state.cancelled = &cancelled;
-  state.active = true;
+  state_->active = true;
+  state_->cancelled = &cancelled;
+  const auto reset = qScopeGuard([this] {
+    state_->cancelled = nullptr;
+    state_->active = false;
+  });
   state.result.diagnostic.clear();
   state.deadline = QDeadlineTimer(15000);
   const auto started = state.elapsed.elapsed();
@@ -729,22 +746,22 @@ TransportResult Execution::gifCommand(GifCommand command, const QByteArray& byte
   if (state.result.status != RuntimeStatus::Success || decodeFailure) {
     state.retire();
   }
-  state.active = false;
   if (state.result.status != RuntimeStatus::Success) {
     reply.reset();
   }
   state.result.elapsed = state.elapsed.elapsed();
   state.result.operation = state.result.elapsed - started;
-  state.cancelled = nullptr;
   return state.result;
 }
 TransportResult Execution::retire() {
-  state_->cancelled = nullptr;
+  if (state_->active) {
+    return {.status = RuntimeStatus::Unavailable, .reply = {}, .diagnostic = "execution is busy"};
+  }
   state_->result.reply.reset();
   state_->retire();
   return state_->result;
 }
-bool Execution::ready() const { return state_ && state_->prepared && !state_->retired; }
+bool Execution::ready() const { return state_ && !state_->active && state_->prepared && !state_->retired; }
 qint64 Execution::idleMemory() const {
   if (!ready()) {
     return 0;

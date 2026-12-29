@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "../src/isolated/protocol.h"
+#include "../src/isolated/runtime.h"
 
 #include <QBuffer>
 #include <QCoreApplication>
@@ -313,6 +314,27 @@ TEST_F(TransactionHelper, RejectsOutOfOrderIdentity) {
   send(2, true, decodeRequest, {});
   ASSERT_TRUE(process.waitForFinished());
   EXPECT_NE(process.exitCode(), 0);
+}
+TEST(SourceTransaction, ActiveExecutionRejectsReentryBeforeChangingCancellation) {
+  const auto runtime = qEnvironmentVariable("HN_TRANSACTION_RUNTIME");
+  if (runtime.isEmpty()) {
+    GTEST_SKIP() << "native runtime required";
+  }
+  Execution execution(runtime);
+  const std::atomic_bool cancelled{false};
+  const std::atomic_bool nestedCancellation{true};
+  const Request request{.operation = Operation::Inspect, .options = {.limits = limits, .bound = {}}};
+  ASSERT_EQ(execution.prepare(cancelled, false).status, RuntimeStatus::Success);
+  const auto result = execution.transaction(
+      request, png(Qt::red), cancelled, [&](const Inspection&, const TransactionExchange& exchange) {
+        EXPECT_FALSE(execution.ready());
+        EXPECT_EQ(execution.transaction(request, {}, nestedCancellation).status, RuntimeStatus::Unavailable);
+        EXPECT_EQ(execution.retire().status, RuntimeStatus::Unavailable);
+        return exchange(decodeRequest, {}, true).decoded;
+      });
+  ASSERT_EQ(result.status, RuntimeStatus::Success) << result.diagnostic.toStdString();
+  ASSERT_TRUE(result.reply);
+  EXPECT_EQ(result.reply->decoded.image.pixelColor(0, 0), QColor(Qt::red));
 }
 TEST(SourceTransaction, ReturnsOnlyFinalPixelsAndSourceFacts) {
   const auto runtime = qEnvironmentVariable("HN_TRANSACTION_RUNTIME");

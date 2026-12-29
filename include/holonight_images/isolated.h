@@ -113,6 +113,10 @@ struct SessionLifecycleResult {
 // the thread that prepared it. No scheduling, cache or recycling policy lives here.
 // Requires a protected generation lease. Preparation and each active transaction
 // have separate 15-second deadlines; retirement has a five-second cleanup budget.
+// Keep the session alive and stationary until each call returns. Source and
+// transaction callbacks must not change the callback or move or destroy the session.
+// During sourceTransaction (including capture), nested transactions and retirement
+// return Unavailable, ready() is false and idleMemoryBytes() returns -1.
 // Capture retains the blocking-read limitation documented for IsolatedClient.
 class ReusableSession {
  public:

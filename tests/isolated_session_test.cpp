@@ -96,6 +96,56 @@ TEST_F(NativeSession, RepeatedTransactionsKeepReadinessAndSourceIsolation) {
   EXPECT_EQ(session->retire().runtime, RuntimeStatus::Success);
   EXPECT_FALSE(session->ready());
 }
+TEST_F(NativeSession, RejectsReentryDuringCaptureAndBothCallbacks) {
+  QBuffer nested;
+  nested.setData("untouched");
+  ASSERT_TRUE(nested.open(QIODevice::ReadOnly));
+  ASSERT_TRUE(nested.seek(2));
+  int checks = 0;
+  auto reenter = [&] {
+    ++checks;
+    EXPECT_FALSE(session->ready());
+    EXPECT_EQ(session->idleMemoryBytes(), -1);
+    const auto rejected = session->sourceTransaction(nested, limits, cancelled, {});
+    EXPECT_EQ(rejected.runtime, RuntimeStatus::Unavailable);
+    EXPECT_FALSE(rejected.result);
+    EXPECT_FALSE(rejected.completionAcknowledged);
+    EXPECT_EQ(nested.pos(), 2);
+    EXPECT_EQ(session->retire().runtime, RuntimeStatus::Unavailable);
+  };
+  class Source : public QBuffer {
+   public:
+    std::function<void()> onRead;
+
+   protected:
+    qint64 readData(char* data, qint64 length) override {
+      onRead();
+      return QBuffer::readData(data, length);
+    }
+  } source;
+  ASSERT_TRUE(source.open(QIODevice::ReadWrite));
+  QImage image(30, 20, QImage::Format_RGB32);
+  image.fill(Qt::red);
+  ASSERT_TRUE(image.save(&source, "PNG"));
+  source.onRead = reenter;
+  session->setTransactionStartedCallback(reenter);
+  for (int attempt = 0; attempt < 2; ++attempt) {
+    const auto result =
+        session->sourceTransaction(source, limits, cancelled, [&](const Inspection&, SourceTransaction& tx) {
+          reenter();
+          return tx.decodeSource({.limits = limits, .bound = {30, 20}});
+        });
+    ASSERT_TRUE(result) << result.diagnostic.toStdString();
+    EXPECT_EQ(result.result->image.pixelColor(0, 0), QColor(Qt::red));
+    EXPECT_TRUE(session->ready());
+    EXPECT_GT(session->idleMemoryBytes(), 0);
+  }
+  EXPECT_GE(checks, 6);
+  source.onRead = [] { throw std::runtime_error("capture failed"); };
+  EXPECT_THROW(session->sourceTransaction(source, limits, cancelled, {}), std::runtime_error);
+  EXPECT_TRUE(session->ready());
+  EXPECT_EQ(session->retire().runtime, RuntimeStatus::Success);
+}
 TEST_F(NativeSession, CancellationBeforeDispatchPreservesReadiness) {
   QBuffer source;
   source.open(QIODevice::ReadWrite);
@@ -121,6 +171,7 @@ TEST_F(NativeSession, CallbackExceptionPoisonsAndRetiresSession) {
   EXPECT_EQ(result.runtime, RuntimeStatus::ProtocolFailure) << result.diagnostic.toStdString();
   EXPECT_FALSE(result.result);
   EXPECT_FALSE(session->ready());
+  EXPECT_EQ(session->retire().runtime, RuntimeStatus::Success);
 }
 TEST_F(NativeSession, CancellationAfterInspectionPoisonsTheDispatchedSession) {
   QImage image(30, 20, QImage::Format_RGB32);
