@@ -446,9 +446,10 @@ TEST(SourceTransaction, CandidateReadCancellationSurvivesBothCoordinators) {
         EXPECT_FALSE(result.result);
       } else {
         const auto result =
-            client.sourceTransaction(source, limits, cancelled, [&](const Inspection&, SourceTransaction& tx) {
-              return select(
-                  [&](QIODevice& device, const DecodeOptions& options) { return tx.decodeCachedPng(device, options); });
+            client.sourceTransaction(source, limits, cancelled, [&](const Inspection&, SourceTransaction& transaction) {
+              return select([&](QIODevice& device, const DecodeOptions& options) {
+                return transaction.decodeCachedPng(device, options);
+              });
             });
         EXPECT_EQ(result.runtime, RuntimeStatus::Cancelled) << result.diagnostic.toStdString();
         EXPECT_FALSE(result.result);

@@ -114,8 +114,10 @@ TEST(Images, FinalResizeValidatesAllocationAndActualBytes) {
   ASSERT_EQ(original.outcome, Outcome::Success);
   DecodeOptions options{.limits = limits, .bound = {5, 8}};
   options.limits.decodedBytes = original.image.sizeInBytes();
-  for (const auto resize : {+[](const QImage&, QSize) { return QImage{}; },
-                            +[](const QImage&, QSize) { return QImage(20, 40, QImage::Format_RGBA64); }}) {
+  for (const auto resize : {
+           +[](const QImage&, QSize) { return QImage{}; },
+           +[](const QImage&, QSize) { return QImage(20, 40, QImage::Format_RGBA64); },
+       }) {
     auto result = original;
     finalizeRaster(result, options, running, resize);
     EXPECT_EQ(result.outcome, Outcome::ResourceLimit);
@@ -322,7 +324,7 @@ TEST(Images, InputBoundaryDetectsUnderreportingAndGrowth) {
       }
       open(ReadOnly | Unbuffered);
     }
-    qint64 size() const override { return reported_; }
+    [[nodiscard]] qint64 size() const override { return reported_; }
 
    protected:
     qint64 readData(char* data, qint64 length) override {
@@ -355,7 +357,7 @@ TEST(Images, TiffScanBoundsActualBytesExcludingExifPrefix) {
   const auto raw = ExifFixture::sonyPayload().sliced(6) + QByteArray(1024 * 1024, '\0');
   class Underreported : public QBuffer {
    public:
-    qint64 size() const override { return QBuffer::size() - 1; }
+    [[nodiscard]] qint64 size() const override { return QBuffer::size() - 1; }
   } source;
   source.setData(raw + 'x');
   ASSERT_TRUE(source.open(QIODevice::ReadOnly));

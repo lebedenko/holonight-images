@@ -131,9 +131,9 @@ TEST_F(NativeSession, RejectsReentryDuringCaptureAndBothCallbacks) {
   session->setTransactionStartedCallback(reenter);
   for (int attempt = 0; attempt < 2; ++attempt) {
     const auto result =
-        session->sourceTransaction(source, limits, cancelled, [&](const Inspection&, SourceTransaction& tx) {
+        session->sourceTransaction(source, limits, cancelled, [&](const Inspection&, SourceTransaction& transaction) {
           reenter();
-          return tx.decodeSource({.limits = limits, .bound = {30, 20}});
+          return transaction.decodeSource({.limits = limits, .bound = {30, 20}});
         });
     ASSERT_TRUE(result) << result.diagnostic.toStdString();
     EXPECT_EQ(result.result->image.pixelColor(0, 0), QColor(Qt::red));
@@ -197,15 +197,15 @@ TEST_F(NativeSession, CandidateCancellationRetiresDispatchedWorker) {
   ASSERT_TRUE(source.open(QIODevice::ReadWrite));
   ASSERT_TRUE(image.save(&source, "PNG"));
   const auto result =
-      session->sourceTransaction(source, limits, cancelled, [&](const Inspection&, SourceTransaction& tx) {
+      session->sourceTransaction(source, limits, cancelled, [&](const Inspection&, SourceTransaction& transaction) {
         QBuffer candidate;
         candidate.setData(source.data());
         candidate.open(QIODevice::ReadOnly);
-        auto provisional = tx.decodeCachedPng(candidate, {.limits = limits, .bound = {30, 20}});
+        auto provisional = transaction.decodeCachedPng(candidate, {.limits = limits, .bound = {30, 20}});
         EXPECT_FALSE(provisional.image.isNull());
         cancelled.store(true);
         try {
-          tx.decodeCachedPng(candidate, {.limits = limits, .bound = {30, 20}});
+          transaction.decodeCachedPng(candidate, {.limits = limits, .bound = {30, 20}});
         } catch (...) {
           cancelled.store(false);
         }
