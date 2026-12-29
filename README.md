@@ -37,6 +37,8 @@ they cannot account for every internal allocation of third-party codecs.
 `inspect` reports canonical format, stored dimensions, intrinsic transformation and policy-oriented dimensions,
 and optionally reads EXIF. `decode` reports the same header facts and returns the first raster frame; use
 `readMetadata` or `inspect` for EXIF. Output bounds apply after intrinsic orientation and never upscale.
+A failed fallback resize or an output exceeding the decoded byte budget returns `ResourceLimit`
+with an empty image and the successful header facts. Cancellation takes precedence.
 Orientation defaults to Apply exactly once; Ignore exists for consumers that explicitly require stored pixels.
 Raster outcomes distinguish Success, Unsupported, Damaged, ResourceLimit, IoFailure and Cancelled. Qt codec
 failures without a specific I/O diagnosis are Damaged; an unknown damaged signature may be Unsupported.

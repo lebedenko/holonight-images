@@ -1,3 +1,4 @@
+#include "../src/image_p.h"
 #include "exif_fixture.h"
 
 #include <QCoreApplication>
@@ -106,6 +107,34 @@ TEST(Images, RasterFormatsAlphaAndBoundedSizes) {
   const auto ignored =
       decodeBytes(fixture("sample.jpg"), {.limits = limits, .bound = {8, 5}, .orientation = OrientationPolicy::Ignore});
   EXPECT_EQ(ignored.image.size(), QSize(8, 4));
+}
+TEST(Images, FinalResizeValidatesAllocationAndActualBytes) {
+  const auto original = decodeBytes(fixture("sample.jpg"));
+  ASSERT_EQ(original.outcome, Outcome::Success);
+  DecodeOptions options{.limits = limits, .bound = {5, 8}};
+  options.limits.decodedBytes = original.image.sizeInBytes();
+  for (const auto resize : {+[](const QImage&, QSize) { return QImage{}; },
+                            +[](const QImage&, QSize) { return QImage(20, 40, QImage::Format_RGBA64); }}) {
+    auto result = original;
+    finalizeRaster(result, options, running, resize);
+    EXPECT_EQ(result.outcome, Outcome::ResourceLimit);
+    EXPECT_TRUE(result.image.isNull());
+    EXPECT_EQ(result.inspection.outcome, Outcome::Success);
+    EXPECT_EQ(result.inspection.orientedSize, QSize(20, 40));
+  }
+  auto result = original;
+  finalizeRaster(result, options, running, [](const QImage& image, QSize bound) {
+    return image.scaled(bound, Qt::KeepAspectRatio, Qt::SmoothTransformation);
+  });
+  EXPECT_EQ(result.outcome, Outcome::Success);
+  EXPECT_EQ(result.image.size(), QSize(4, 8));
+  EXPECT_LE(result.image.sizeInBytes(), options.limits.decodedBytes);
+  EXPECT_GT(result.image.pixelColor(3, 1).red(), 200);
+  result = original;
+  std::atomic_bool cancelled{true};
+  finalizeRaster(result, options, cancelled, [](const QImage&, QSize) { return QImage{}; });
+  EXPECT_EQ(result.outcome, Outcome::Cancelled);
+  EXPECT_TRUE(result.image.isNull());
 }
 TEST(Images, InspectionDimensionsAndOrientationAreConsistent) {
   auto bytes = fixture("sample.jpg");

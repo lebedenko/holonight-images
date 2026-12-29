@@ -1,4 +1,5 @@
 #include "device.h"
+#include "image_p.h"
 
 #include <QImageReader>
 #include <QtEndian>
@@ -243,13 +244,23 @@ DecodeResult decode(QIODevice& source, const DecodeOptions& options, const std::
   if (cancelled.load()) {
     result.outcome = Outcome::Cancelled;
   }
+  finalizeRaster(result, options, cancelled, [](const QImage& image, QSize bound) {
+    return image.scaled(bound, Qt::KeepAspectRatio, Qt::SmoothTransformation);
+  });
+  return result;
+}
+void finalizeRaster(DecodeResult& result, const DecodeOptions& options, const std::atomic_bool& cancelled,
+                    QImage (*resize)(const QImage&, QSize)) {
   if (result.outcome == Outcome::Success) {
     if (result.image.sizeInBytes() > options.limits.decodedBytes ||
         !acceptableSize(result.image.size(), options.limits)) {
       result.outcome = Outcome::ResourceLimit;
     } else if (!options.bound.isEmpty() &&
                (result.image.width() > options.bound.width() || result.image.height() > options.bound.height())) {
-      result.image = result.image.scaled(options.bound, Qt::KeepAspectRatio, Qt::SmoothTransformation);
+      result.image = resize(result.image, options.bound);
+      if (result.image.isNull() || result.image.sizeInBytes() > options.limits.decodedBytes) {
+        result.outcome = Outcome::ResourceLimit;
+      }
     }
   }
   if (cancelled.load()) {
@@ -258,6 +269,5 @@ DecodeResult decode(QIODevice& source, const DecodeOptions& options, const std::
   if (result.outcome != Outcome::Success) {
     result.image = {};
   }
-  return result;
 }
 }  // namespace HolonightImages
