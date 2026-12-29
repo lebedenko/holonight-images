@@ -2,6 +2,8 @@
 #pragma once
 #include "gif-protocol.h"
 namespace HolonightImages::Isolation {
+// Candidate capture can be cancelled inside a caller-owned coordinator.
+struct CandidateCancelled {};
 struct TransportResult {
   RuntimeStatus status = RuntimeStatus::Unavailable;
   std::optional<Reply> reply;

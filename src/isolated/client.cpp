@@ -145,7 +145,7 @@ struct TransactionAccess {
           auto captured = Isolation::capture(*candidate, options.limits.inputBytes, cancelled);
           if (captured.outcome != Isolation::CaptureOutcome::Success) {
             if (captured.outcome == Isolation::CaptureOutcome::Cancelled) {
-              throw Isolation::ProtocolError("cancelled during candidate capture");
+              throw Isolation::CandidateCancelled{};
             }
             DecodeResult failed;
             failed.outcome =

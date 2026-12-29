@@ -62,6 +62,8 @@ class RuntimeOwner {
 };
 // Available only during the coordination callback. Results are provisional: do
 // not publish pixels or commit caches until sourceTransaction returns Success.
+// Cancellation during raster or SVG candidate capture aborts the transaction
+// even if the coordinator catches the exception. Cleanup failure takes precedence.
 class SourceTransaction {
  public:
   ~SourceTransaction() = default;

@@ -552,6 +552,9 @@ class Execution::State {
   void attempt(Operation operation) {
     try {
       operation();
+    } catch (const CandidateCancelled&) {
+      result.status = RuntimeStatus::Cancelled;
+      result.diagnostic = "cancelled during candidate capture";
     } catch (const Failure& error) {
       result.status = error.status;
       result.diagnostic = error.message;

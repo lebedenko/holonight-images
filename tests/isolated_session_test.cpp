@@ -190,6 +190,33 @@ TEST_F(NativeSession, CancellationAfterInspectionPoisonsTheDispatchedSession) {
   EXPECT_FALSE(result.completionAcknowledged);
   EXPECT_FALSE(session->ready());
 }
+TEST_F(NativeSession, CandidateCancellationRetiresDispatchedWorker) {
+  QImage image(30, 20, QImage::Format_RGB32);
+  image.fill(Qt::red);
+  QBuffer source;
+  ASSERT_TRUE(source.open(QIODevice::ReadWrite));
+  ASSERT_TRUE(image.save(&source, "PNG"));
+  const auto result =
+      session->sourceTransaction(source, limits, cancelled, [&](const Inspection&, SourceTransaction& tx) {
+        QBuffer candidate;
+        candidate.setData(source.data());
+        candidate.open(QIODevice::ReadOnly);
+        auto provisional = tx.decodeCachedPng(candidate, {.limits = limits, .bound = {30, 20}});
+        EXPECT_FALSE(provisional.image.isNull());
+        cancelled.store(true);
+        try {
+          tx.decodeCachedPng(candidate, {.limits = limits, .bound = {30, 20}});
+        } catch (...) {
+          cancelled.store(false);
+        }
+        return provisional;
+      });
+  EXPECT_EQ(result.runtime, RuntimeStatus::Cancelled) << result.diagnostic.toStdString();
+  EXPECT_FALSE(result.result);
+  EXPECT_FALSE(result.completionAcknowledged);
+  EXPECT_FALSE(session->ready());
+  EXPECT_EQ(session->retire().runtime, RuntimeStatus::Success);
+}
 TEST_F(NativeSession, LocalRejectionPreservesReadinessWithoutClaimingCompletion) {
   QBuffer source;
   source.open(QIODevice::ReadWrite);

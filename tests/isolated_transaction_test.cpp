@@ -389,6 +389,74 @@ TEST(SourceTransaction, CancellationAndCallbackFailureDiscardResults) {
     EXPECT_FALSE(result.result);
   }
 }
+TEST(SourceTransaction, CandidateReadCancellationSurvivesBothCoordinators) {
+  const auto runtime = qEnvironmentVariable("HN_TRANSACTION_RUNTIME");
+  if (runtime.isEmpty()) {
+    GTEST_SKIP() << "native runtime required";
+  }
+  const IsolatedClient client(runtime);
+  for (const bool caught : {false, true}) {
+    for (const bool svg : {false, true}) {
+      std::atomic_bool cancelled{false};
+      class Candidate : public QBuffer {
+       public:
+        explicit Candidate(std::atomic_bool& flag) : flag_(flag) {}
+
+       protected:
+        qint64 readData(char* data, qint64 length) override {
+          const auto count = QBuffer::readData(data, length);
+          flag_.store(true);
+          return count;
+        }
+
+       private:
+        std::atomic_bool& flag_;
+      } candidate(cancelled);
+      candidate.setData(png(Qt::blue));
+      ASSERT_TRUE(candidate.open(QIODevice::ReadOnly));
+      QBuffer source;
+      source.setData(svg ? QByteArray("<svg width='30' height='20'><rect width='30' height='20'/></svg>")
+                         : png(Qt::red));
+      ASSERT_TRUE(source.open(QIODevice::ReadOnly));
+      auto select = [&](const SvgCacheDecoder& decode) {
+        QBuffer first;
+        first.setData(png(Qt::red));
+        first.open(QIODevice::ReadOnly);
+        auto provisional = decode(first, decodeRequest.options);
+        EXPECT_FALSE(provisional.image.isNull());
+        try {
+          decode(candidate, decodeRequest.options);
+          ADD_FAILURE() << "candidate cancellation did not interrupt coordination";
+        } catch (...) {
+          if (!caught) {
+            throw;
+          }
+          // The recorded failure must survive even if the flag is cleared.
+          cancelled.store(false);
+        }
+        return provisional;
+      };
+      if (svg) {
+        const auto result = client.svgSourceTransaction(source, limits.inputBytes, limits.decodedBytes, cancelled,
+                                                        [&](const SvgInspection&, const SvgCacheDecoder& decode) {
+                                                          select(decode);
+                                                          return std::optional<QSize>{QSize(30, 20)};
+                                                        });
+        EXPECT_EQ(result.runtime, RuntimeStatus::Cancelled) << result.diagnostic.toStdString();
+        EXPECT_FALSE(result.result);
+      } else {
+        const auto result =
+            client.sourceTransaction(source, limits, cancelled, [&](const Inspection&, SourceTransaction& tx) {
+              return select(
+                  [&](QIODevice& device, const DecodeOptions& options) { return tx.decodeCachedPng(device, options); });
+            });
+        EXPECT_EQ(result.runtime, RuntimeStatus::Cancelled) << result.diagnostic.toStdString();
+        EXPECT_FALSE(result.result);
+      }
+      EXPECT_GT(candidate.pos(), 0);
+    }
+  }
+}
 TEST(SourceTransaction, CaughtInvalidSequenceStillAborts) {
   const auto runtime = qEnvironmentVariable("HN_TRANSACTION_RUNTIME");
   if (runtime.isEmpty()) {

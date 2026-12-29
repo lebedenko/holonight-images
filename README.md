@@ -197,6 +197,10 @@ both transaction callbacks, nested transactions and retirement return
 `Unavailable`. The session reports busy through `ready() == false` and
 `idleMemoryBytes() == -1`. Change callbacks only between calls.
 
+Cancellation during raster or SVG cache capture discards provisional results
+and retires the dispatched worker even if the coordinator catches the exception.
+Cleanup failure takes precedence. Cancellation before dispatch preserves readiness.
+
 Startup and active transactions have separate 15-second deadlines; cleanup has a
 separate five-second budget. Cancellation checks cannot interrupt blocking device
 reads or runtime hashing. Caller output
