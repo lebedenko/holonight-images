@@ -33,6 +33,11 @@ Applications own workers, scheduling, caches, UI and translated errors. Cancella
 a blocking codec call cannot be interrupted. Set Qt's process-wide allocation ceiling at application startup.
 Per-call limits reject input/source dimensions before decoding and validate actual output bytes afterwards;
 they cannot account for every internal allocation of third-party codecs.
+Raster and metadata reads and seeks respect the absolute input byte boundary. Rereads
+within it are allowed. A read reaching the boundary probes one extra byte without
+passing it to the codec. If the device understates its size, unread trailing bytes
+can escape detection. TIFF metadata scanning uses the smaller of the input and TIFF
+budgets, excluding the synthetic EXIF prefix.
 
 `inspect` reports canonical format, stored dimensions, intrinsic transformation and policy-oriented dimensions,
 and optionally reads EXIF. `decode` reports the same header facts and returns the first raster frame; use

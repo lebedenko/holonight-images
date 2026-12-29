@@ -1,3 +1,4 @@
+#include "../src/device.h"
 #include "../src/image_p.h"
 #include "exif_fixture.h"
 
@@ -275,6 +276,108 @@ TEST(Images, MetadataContainerReadsPropagateFailuresAndCancellation) {
       EXPECT_TRUE(failed.isOpen());
     }
   }
+}
+TEST(Images, DeviceEnforcesAbsoluteBoundaryAcrossSeeksAndRereads) {
+  QByteArray bytes("abc");
+  ControlledBuffer source(&bytes);
+  Device device(source, 3);
+  EXPECT_EQ(device.read(9), "abc");
+  EXPECT_FALSE(device.limited());
+  EXPECT_TRUE(device.seek(3));
+  EXPECT_TRUE(device.read(1).isEmpty());
+  EXPECT_TRUE(device.seek(0));
+  EXPECT_EQ(device.peek(3), "abc");
+  EXPECT_EQ(device.read(3), "abc");
+  EXPECT_FALSE(device.limited());
+  EXPECT_FALSE(device.seek(4));
+  EXPECT_EQ(source.pos(), 3);
+  EXPECT_TRUE(device.limited());
+  EXPECT_FALSE(device.failed());
+
+  bytes.append('d');
+  ControlledBuffer oversized(&bytes);
+  Device bounded(oversized, 3);
+  EXPECT_EQ(bounded.read(4), "abc");
+  EXPECT_EQ(oversized.bytesRead, 4);
+  EXPECT_TRUE(bounded.limited());
+  EXPECT_TRUE(bounded.read(1).isEmpty());
+  EXPECT_TRUE(bounded.seek(1));
+  EXPECT_EQ(bounded.read(8), "bc");
+  EXPECT_FALSE(bounded.failed());
+
+  ControlledBuffer failing(&bytes);
+  failing.failRead = 2;
+  Device failed(failing, 3);
+  EXPECT_EQ(failed.read(3), "abc");
+  EXPECT_TRUE(failed.failed());
+  EXPECT_FALSE(failed.limited());
+}
+TEST(Images, InputBoundaryDetectsUnderreportingAndGrowth) {
+  class ChangingSource : public QBuffer {
+   public:
+    explicit ChangingSource(const QByteArray& bytes, bool grow) : reported_(bytes.size()), grow_(grow) {
+      setData(bytes);
+      if (!grow) {
+        buffer().append('x');
+      }
+      open(ReadOnly | Unbuffered);
+    }
+    qint64 size() const override { return reported_; }
+
+   protected:
+    qint64 readData(char* data, qint64 length) override {
+      if (grow_) {
+        buffer().append('x');
+        grow_ = false;
+      }
+      return QBuffer::readData(data, length);
+    }
+
+   private:
+    qint64 reported_;
+    bool grow_;
+  };
+  const auto bytes = fixture("sample.png").first(8);
+  auto policy = limits;
+  policy.inputBytes = bytes.size();
+  for (const bool grow : {false, true}) {
+    ChangingSource inspection(bytes, grow);
+    EXPECT_EQ(inspect(inspection, policy, running).outcome, Outcome::ResourceLimit);
+    ChangingSource raster(bytes, grow);
+    const auto decoded = decode(raster, {.limits = policy, .bound = {}}, running);
+    EXPECT_EQ(decoded.outcome, Outcome::ResourceLimit);
+    EXPECT_TRUE(decoded.image.isNull());
+    ChangingSource metadataSource(bytes, grow);
+    EXPECT_EQ(readMetadata(metadataSource, policy, running).outcome, Outcome::ResourceLimit);
+  }
+}
+TEST(Images, TiffScanBoundsActualBytesExcludingExifPrefix) {
+  const auto raw = ExifFixture::sonyPayload().sliced(6) + QByteArray(1024 * 1024, '\0');
+  class Underreported : public QBuffer {
+   public:
+    qint64 size() const override { return QBuffer::size() - 1; }
+  } source;
+  source.setData(raw + 'x');
+  ASSERT_TRUE(source.open(QIODevice::ReadOnly));
+  for (const auto field : {&Limits::inputBytes, &Limits::tiffMetadataBytes}) {
+    auto policy = limits;
+    policy.*field = raw.size();
+    const auto result = readMetadata(source, policy, running);
+    EXPECT_EQ(result.outcome, Outcome::ResourceLimit);
+    EXPECT_EQ(result.facts, ExifFacts{});
+    EXPECT_EQ(source.pos(), raw.size() + 1);
+    ++(policy.*field);
+    EXPECT_EQ(readMetadata(source, policy, running).facts, parseExif(ExifFixture::sonyPayload()));
+  }
+  auto tiff = fixture("sample.tif");
+  QBuffer raster(&tiff);
+  ASSERT_TRUE(raster.open(QIODevice::ReadOnly));
+  auto policy = limits;
+  policy.tiffMetadataBytes = tiff.size() - 1;
+  const auto info = inspect(raster, policy, running);
+  EXPECT_EQ(info.outcome, Outcome::Success);
+  EXPECT_EQ(info.metadata.outcome, Outcome::ResourceLimit);
+  EXPECT_EQ(info.sourceSize, QSize(1, 1));
 }
 TEST(Images, RasterLimitsAcceptExactBoundaries) {
   auto bytes = fixture("sample.jpg");

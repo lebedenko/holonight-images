@@ -166,7 +166,7 @@ Inspection inspect(QIODevice& source, const Limits& limits, const std::atomic_bo
   if (info.outcome != Outcome::Success) {
     return info;
   }
-  Device device(source);
+  Device device(source, limits.inputBytes);
   {
     QImageReader reader(&device);
     reader.setAutoTransform(orientation == OrientationPolicy::Apply);
@@ -175,7 +175,9 @@ Inspection inspect(QIODevice& source, const Limits& limits, const std::atomic_bo
   if (!cancelled.load() && (info.outcome == Outcome::Unsupported || info.outcome == Outcome::Damaged)) {
     inspectSimpleWebP(device, info, limits);
   }
-  if (device.failed()) {
+  if (device.limited()) {
+    info.outcome = Outcome::ResourceLimit;
+  } else if (device.failed()) {
     info.outcome = Outcome::IoFailure;
   }
   if (cancelled.load()) {
@@ -197,7 +199,7 @@ DecodeResult decode(QIODevice& source, const DecodeOptions& options, const std::
   if (result.outcome != Outcome::Success) {
     return result;
   }
-  Device device(source);
+  Device device(source, options.limits.inputBytes);
   {
     QImageReader reader(&device);
     reader.setAutoTransform(options.orientation == OrientationPolicy::Apply);
@@ -223,7 +225,7 @@ DecodeResult decode(QIODevice& source, const DecodeOptions& options, const std::
       }
     }
   }  // Reader releases exclusive device access before fallback seeks.
-  if (!device.failed() && !cancelled.load() &&
+  if (!device.limited() && !device.failed() && !cancelled.load() &&
       (result.outcome == Outcome::Unsupported || result.outcome == Outcome::Damaged)) {
     bool limited = false;
     result.image = simpleWebPFallback(device, cancelled, limited, options.limits);
@@ -238,7 +240,9 @@ DecodeResult decode(QIODevice& source, const DecodeOptions& options, const std::
       result.inspection.outcome = Outcome::Success;
     }
   }
-  if (device.failed()) {
+  if (device.limited()) {
+    result.outcome = Outcome::ResourceLimit;
+  } else if (device.failed()) {
     result.outcome = Outcome::IoFailure;
   }
   if (cancelled.load()) {

@@ -184,7 +184,7 @@ std::optional<double> coordinate(ExifData* data, quint16 value, double limit) {
 }
 
 // Oversized files are skipped, not truncated, for the same reason as oversized blocks. BigTIFF is not matched.
-QByteArray tiffPayload(QIODevice& source, const std::atomic_bool& cancelled, const Limits& limits, Outcome& outcome) {
+QByteArray tiffPayload(Device& source, const std::atomic_bool& cancelled, const Limits& limits, Outcome& outcome) {
   if (source.size() > limits.tiffMetadataBytes) {
     outcome = Outcome::ResourceLimit;
     return {};
@@ -192,12 +192,12 @@ QByteArray tiffPayload(QIODevice& source, const std::atomic_bool& cancelled, con
   if (!source.seek(0)) {
     return {};
   }
+  source.restrictTo(limits.tiffMetadataBytes);
   QByteArray data = exif_header;
-  data.reserve(exif_header.size() + source.size());
-  while (!source.atEnd()) {
-    const auto part = source.read(qint64{1024 * 1024});
-    if (part.isEmpty() || cancelled.load()) {
-      return {};
+  while (!cancelled.load() && source.remaining() > 0) {
+    const auto part = source.read(qMin<qint64>(source.remaining(), 1024 * 1024));
+    if (part.isEmpty()) {
+      break;
     }
     data += part;
   }
@@ -205,7 +205,7 @@ QByteArray tiffPayload(QIODevice& source, const std::atomic_bool& cancelled, con
 }
 }  // namespace
 
-QByteArray payload(QIODevice& source, const std::atomic_bool& cancelled, const Limits& limits, Outcome& outcome) {
+QByteArray payload(Device& source, const std::atomic_bool& cancelled, const Limits& limits, Outcome& outcome) {
   if (source.isSequential() || !source.seek(0)) {
     return {};
   }
@@ -278,11 +278,14 @@ MetadataResult readMetadata(QIODevice& source, const Limits& limits, const std::
   if (!valid(limits) || source.size() > limits.inputBytes) {
     return {.outcome = Outcome::ResourceLimit, .facts = {}};
   }
-  Device device(source);
+  Device device(source, limits.inputBytes);
   Outcome outcome = Outcome::Success;
   const auto bytes = payload(device, cancelled, limits, outcome);
   if (cancelled.load()) {
     return {.outcome = Outcome::Cancelled, .facts = {}};
+  }
+  if (device.limited()) {
+    return {.outcome = Outcome::ResourceLimit, .facts = {}};
   }
   if (device.failed()) {
     return {.outcome = Outcome::IoFailure, .facts = {}};

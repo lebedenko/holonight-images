@@ -16,6 +16,7 @@ enum class Outcome { Success, Unsupported, Damaged, ResourceLimit, IoFailure, Ca
 enum class OrientationPolicy { Apply, Ignore };
 // All limits must be positive. Callers choose policy, including metadata scan budgets.
 struct Limits {
+  // Absolute source boundary. Unread trailing bytes may escape detection if size() understates the length.
   qint64 inputBytes;
   qint64 sourcePixels;
   int sourceExtent;
